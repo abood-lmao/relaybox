@@ -3,7 +3,7 @@
 Relaybox is one Go process with an embedded React dashboard and a SQLite database. There are no other services: no queue, no cache, no external database.
 
 ```text
-webhook sender ─▶ /hooks/{id}/... ─▶ capture ─▶ redact ─▶ SQLite ─▶ mock response to the sender
+webhook sender ─▶ /hooks/{id}/... ─▶ capture ─▶ verify signature ─▶ redact ─▶ SQLite ─▶ mock response to the sender
                                                             │
                                                             ├─▶ events (SSE) ─▶ dashboard refreshes
                                                             │
@@ -19,9 +19,10 @@ browser ─▶ local-only or token check ─▶ /api/v1/... ◀─────�
 1. The root handler (`internal/server`) sends every path under `/hooks/` to the capture service before any other routing. Capture endpoints are public by design.
 2. `internal/capture` looks up the endpoint by its public identifier, checks that it is enabled, and applies the per-endpoint rate limit.
 3. The body is read up to the endpoint's limit. A larger body is stored truncated, and the sender gets `413`.
-4. `internal/redact` replaces sensitive headers, query parameters, and JSON, form, and multipart fields with `[REDACTED]`. The original values never reach the database.
-5. The request is written to SQLite. Only after the write succeeds does the sender get the endpoint's mock response, after the configured delay. If the write fails, the sender gets `503` instead, so a sender never sees success for a request that was not recorded.
-6. A `request.created` event with the request ID and a few fields (never headers or bodies) is published to connected dashboards.
+4. If the endpoint has signature verification turned on, `internal/verify` checks the HMAC against the raw body and the signature headers. The result (verified, failed with a reason, or not configured) is stored with the request. The check does not change the response sent to the sender.
+5. `internal/redact` replaces sensitive headers, query parameters, and JSON, form, and multipart fields with `[REDACTED]`. The signing secret is removed the same way if it appears in the request. The original values never reach the database.
+6. The request is written to SQLite. Only after the write succeeds does the sender get the endpoint's mock response, after the configured delay. If the write fails, the sender gets `503` instead, so a sender never sees success for a request that was not recorded.
+7. A `request.created` event with the request ID and a few fields (never headers or bodies) is published to connected dashboards.
 
 ### The dashboard
 
@@ -56,6 +57,8 @@ Each attempt is recorded in `replay_attempts`, with the outcome, status, duratio
 | `internal/replay` | SSRF guard, HTTP sender, and the replay service with history and a concurrency limit. |
 | `internal/compare` | Compares two requests or responses: JSON by path, text by line, binary by content. |
 | `internal/fixture` | The fixture file format: building sanitized exports and validating imports. |
+| `internal/har` | HAR 1.2 export of stored requests. Redaction rules are applied again. |
+| `internal/verify` | HMAC signature verification (Stripe, GitHub, Shopify, Slack, and generic HMAC). |
 | `internal/ratelimit` | Token-bucket rate limiter keyed by endpoint or client address. |
 | `internal/ids` | Public endpoint identifiers and random tokens. |
 | `internal/validate` | Shared validation helpers for header names and values. |
@@ -77,8 +80,8 @@ Tables:
 
 | Table | Contents |
 | --- | --- |
-| `endpoints` | Name, public identifier, enabled flag, mock response, optional body limit. Names are unique ignoring case. |
-| `captured_requests` | Method, path, query, headers, body (as stored, after redaction), size and truncation flag, the response that was sent, timing, source (`capture`, `replay`, or `import`), the list of redactions, and a link to the original for replays. Deleting an endpoint deletes its requests. |
+| `endpoints` | Name, public identifier, enabled flag, mock response, optional body limit, and optional signature settings including the signing secret. Names are unique ignoring case. |
+| `captured_requests` | Method, path, query, headers, body (as stored, after redaction), size and truncation flag, the response that was sent, timing, source (`capture`, `replay`, or `import`), the list of redactions, the signature result, and a link to the original for replays. Deleting an endpoint deletes its requests. |
 | `replay_attempts` | One row per replay, linked to the original request. Deleted with it. |
 | `settings` | Runtime settings as JSON values. |
 
