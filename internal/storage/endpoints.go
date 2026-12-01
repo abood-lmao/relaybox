@@ -10,6 +10,7 @@ import (
 
 	"github.com/abood-lmao/relaybox/internal/ids"
 	"github.com/abood-lmao/relaybox/internal/mockresp"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 // Endpoint is a capture endpoint reachable at /hooks/{PublicID}.
@@ -20,6 +21,7 @@ type Endpoint struct {
 	Enabled       bool
 	Mock          mockresp.Config
 	MaxBodyBytes  *int64
+	Signature     verify.Config
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	RequestCount  int64
@@ -32,6 +34,7 @@ type NewEndpoint struct {
 	Enabled      bool
 	Mock         mockresp.Config
 	MaxBodyBytes *int64
+	Signature    verify.Config
 }
 
 // EndpointUpdate holds optional changes. Nil fields are left unchanged.
@@ -41,22 +44,38 @@ type EndpointUpdate struct {
 	Mock            *mockresp.Config
 	SetMaxBodyBytes bool   // when true, MaxBodyBytes replaces the stored value
 	MaxBodyBytes    *int64 // nil clears the per-endpoint limit
+	SetSignature    bool
+	Signature       verify.Config
 }
 
 const endpointColumns = `e.id, e.public_id, e.name, e.enabled, e.mock_status, e.mock_content_type,
-	e.mock_headers, e.mock_body, e.mock_delay_ms, e.max_body_bytes, e.created_at, e.updated_at`
+	e.mock_headers, e.mock_body, e.mock_delay_ms, e.max_body_bytes, e.created_at, e.updated_at,
+	e.signature_enabled, e.signature_preset, e.signature_secret, e.signature_header,
+	e.signature_algorithm, e.signature_encoding, e.signature_prefix, e.signature_tolerance_seconds`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanEndpoint(s rowScanner, extra ...any) (Endpoint, error) {
 	var (
-		e        Endpoint
-		enabled  int
-		headers  string
-		maxBody  sql.NullInt64
-		created  int64
-		updated  int64
-		scanInto = []any{&e.ID, &e.PublicID, &e.Name, &enabled, &e.Mock.Status, &e.Mock.ContentType, &headers, &e.Mock.Body, &e.Mock.DelayMS, &maxBody, &created, &updated}
+		e          Endpoint
+		enabled    int
+		headers    string
+		maxBody    sql.NullInt64
+		created    int64
+		updated    int64
+		sigEnabled int
+		sigPreset  string
+		sigSecret  string
+		sigHeader  string
+		sigAlgo    string
+		sigEnc     string
+		sigPrefix  string
+		sigTol     int
+		scanInto   = []any{
+			&e.ID, &e.PublicID, &e.Name, &enabled, &e.Mock.Status, &e.Mock.ContentType,
+			&headers, &e.Mock.Body, &e.Mock.DelayMS, &maxBody, &created, &updated,
+			&sigEnabled, &sigPreset, &sigSecret, &sigHeader, &sigAlgo, &sigEnc, &sigPrefix, &sigTol,
+		}
 	)
 	if err := s.Scan(append(scanInto, extra...)...); err != nil {
 		return Endpoint{}, err
@@ -69,6 +88,10 @@ func scanEndpoint(s rowScanner, extra ...any) (Endpoint, error) {
 	if maxBody.Valid {
 		v := maxBody.Int64
 		e.MaxBodyBytes = &v
+	}
+	e.Signature = verify.Config{
+		Enabled: sigEnabled == 1, Preset: sigPreset, Secret: sigSecret, Header: sigHeader,
+		Algorithm: sigAlgo, Encoding: sigEnc, Prefix: sigPrefix, ToleranceSeconds: sigTol,
 	}
 	e.CreatedAt = fromMillis(created)
 	e.UpdatedAt = fromMillis(updated)
@@ -84,11 +107,20 @@ func (db *DB) CreateEndpoint(ctx context.Context, in NewEndpoint) (Endpoint, err
 	now := millis(db.now())
 	for attempt := 0; attempt < 3; attempt++ {
 		publicID := ids.NewPublicID()
+		sig := in.Signature
+		tol := sig.ToleranceSeconds
+		if tol == 0 && !sig.Enabled && sig.Preset == "" {
+			tol = verify.DefaultTolerance
+		}
 		res, err := db.w.ExecContext(ctx, `INSERT INTO endpoints
-			(public_id, name, enabled, mock_status, mock_content_type, mock_headers, mock_body, mock_delay_ms, max_body_bytes, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(public_id, name, enabled, mock_status, mock_content_type, mock_headers, mock_body, mock_delay_ms, max_body_bytes,
+			 signature_enabled, signature_preset, signature_secret, signature_header, signature_algorithm,
+			 signature_encoding, signature_prefix, signature_tolerance_seconds, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			publicID, in.Name, boolInt(in.Enabled), in.Mock.Status, in.Mock.ContentType, string(headers),
-			in.Mock.Body, in.Mock.DelayMS, nullableInt(in.MaxBodyBytes), now, now)
+			in.Mock.Body, in.Mock.DelayMS, nullableInt(in.MaxBodyBytes),
+			boolInt(sig.Enabled), sig.Preset, sig.Secret, sig.Header, sig.Algorithm, sig.Encoding, sig.Prefix, tol,
+			now, now)
 		if isDuplicateName(err) {
 			return Endpoint{}, ErrDuplicateName
 		}
@@ -214,6 +246,15 @@ func (db *DB) UpdateEndpoint(ctx context.Context, id int64, u EndpointUpdate) (E
 	}
 	if u.SetMaxBodyBytes {
 		if err := exec("UPDATE endpoints SET max_body_bytes = ? WHERE id = ?", nullableInt(u.MaxBodyBytes), id); err != nil {
+			return Endpoint{}, err
+		}
+	}
+	if u.SetSignature {
+		s := u.Signature
+		if err := exec(`UPDATE endpoints SET signature_enabled = ?, signature_preset = ?, signature_secret = ?,
+			signature_header = ?, signature_algorithm = ?, signature_encoding = ?, signature_prefix = ?,
+			signature_tolerance_seconds = ? WHERE id = ?`,
+			boolInt(s.Enabled), s.Preset, s.Secret, s.Header, s.Algorithm, s.Encoding, s.Prefix, s.ToleranceSeconds, id); err != nil {
 			return Endpoint{}, err
 		}
 	}

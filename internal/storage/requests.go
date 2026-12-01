@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/abood-lmao/relaybox/internal/redact"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 // Request sources.
@@ -45,25 +46,28 @@ type CapturedRequest struct {
 	Duration         time.Duration
 	ReceivedAt       time.Time
 	Redactions       []redact.Redaction
+	Verification     verify.Result
 }
 
 // RequestSummary is the list view of a captured request (no bodies).
 type RequestSummary struct {
-	ID             int64
-	EndpointID     int64
-	EndpointName   string
-	Source         string
-	ReplayOf       *int64
-	Method         string
-	Path           string
-	RawQuery       string
-	ResponseStatus int
-	Duration       time.Duration
-	BodySize       int64
-	BodyTruncated  bool
-	ContentType    string
-	ReceivedAt     time.Time
-	Redacted       bool
+	ID                 int64
+	EndpointID         int64
+	EndpointName       string
+	Source             string
+	ReplayOf           *int64
+	Method             string
+	Path               string
+	RawQuery           string
+	ResponseStatus     int
+	Duration           time.Duration
+	BodySize           int64
+	BodyTruncated      bool
+	ContentType        string
+	ReceivedAt         time.Time
+	Redacted           bool
+	VerificationStatus string
+	VerificationReason string
 }
 
 // StatusMatch filters by an exact status code, or by class when Class is set
@@ -75,17 +79,18 @@ type StatusMatch struct {
 
 // RequestFilter selects captured requests. Zero values mean "no filter".
 type RequestFilter struct {
-	EndpointID int64
-	Methods    []string
-	Statuses   []StatusMatch
-	Sources    []string
-	From       *time.Time
-	To         *time.Time
-	Search     string
-	Sort       string // received_at, duration, size, status, method
-	Ascending  bool
-	Limit      int
-	Offset     int
+	EndpointID   int64
+	Methods      []string
+	Statuses     []StatusMatch
+	Sources      []string
+	From         *time.Time
+	To           *time.Time
+	Search       string
+	Verification []string // verified, failed, not_configured
+	Sort         string   // received_at, duration, size, status, method
+	Ascending    bool
+	Limit        int
+	Offset       int
 }
 
 // Sort keys accepted by ListRequests, mapped to fixed SQL expressions so no
@@ -107,7 +112,7 @@ func ValidSort(key string) bool {
 const requestColumns = `r.id, r.endpoint_id, e.name, e.public_id, r.source, r.replay_of, r.method, r.path,
 	r.raw_query, r.query, r.headers, r.body, r.body_size, r.body_truncated, r.content_type,
 	r.content_length, r.remote_addr, r.response_status, r.response_headers, r.response_body,
-	r.duration_us, r.received_at, r.redactions`
+	r.duration_us, r.received_at, r.redactions, r.verification_status, r.verification_reason`
 
 // InsertRequest stores a captured request and sets its ID.
 func (db *DB) InsertRequest(ctx context.Context, req *CapturedRequest) error {
@@ -124,8 +129,8 @@ func (db *DB) InsertRequests(ctx context.Context, reqs []*CapturedRequest) error
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO captured_requests
 		(endpoint_id, source, replay_of, method, path, raw_query, query, headers, body, body_size,
 		 body_truncated, content_type, content_length, remote_addr, response_status, response_headers,
-		 response_body, duration_us, received_at, redactions)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 response_body, duration_us, received_at, redactions, verification_status, verification_reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -151,10 +156,15 @@ func (db *DB) InsertRequests(ctx context.Context, reqs []*CapturedRequest) error
 		if source == "" {
 			source = SourceCapture
 		}
+		status := req.Verification.Status
+		if status == "" {
+			status = verify.StatusNotConfigured
+		}
 		res, err := stmt.ExecContext(ctx, req.EndpointID, source, nullableInt(req.ReplayOf), req.Method,
 			req.Path, req.RawQuery, query, headers, nonNilBytes(req.Body), req.BodySize, boolInt(req.BodyTruncated),
 			req.ContentType, nullableInt(req.ContentLength), req.RemoteAddr, req.ResponseStatus, respHeaders,
-			nonNilBytes(req.ResponseBody), req.Duration.Microseconds(), millis(req.ReceivedAt), redactions)
+			nonNilBytes(req.ResponseBody), req.Duration.Microseconds(), millis(req.ReceivedAt), redactions,
+			status, req.Verification.Reason)
 		if err != nil {
 			return err
 		}
@@ -172,11 +182,12 @@ func scanRequest(s rowScanner) (CapturedRequest, error) {
 		query, headers, respHeaders, redactionsJS string
 		truncated                                 int
 		durationUS, received                      int64
+		verStatus, verReason                      string
 	)
 	err := s.Scan(&r.ID, &r.EndpointID, &r.EndpointName, &r.EndpointPublicID, &r.Source, &replayOf, &r.Method,
 		&r.Path, &r.RawQuery, &query, &headers, &r.Body, &r.BodySize, &truncated, &r.ContentType,
 		&contentLength, &r.RemoteAddr, &r.ResponseStatus, &respHeaders, &r.ResponseBody, &durationUS,
-		&received, &redactionsJS)
+		&received, &redactionsJS, &verStatus, &verReason)
 	if err != nil {
 		return CapturedRequest{}, err
 	}
@@ -191,6 +202,7 @@ func scanRequest(s rowScanner) (CapturedRequest, error) {
 	r.BodyTruncated = truncated == 1
 	r.Duration = time.Duration(durationUS) * time.Microsecond
 	r.ReceivedAt = fromMillis(received)
+	r.Verification = verify.Result{Status: verStatus, Reason: verReason}
 	for _, f := range []struct {
 		src string
 		dst any
@@ -343,6 +355,12 @@ func buildWhere(f RequestFilter) (string, []any) {
 		clauses = append(clauses, "r.received_at <= ?")
 		args = append(args, millis(*f.To))
 	}
+	if len(f.Verification) > 0 {
+		clauses = append(clauses, "r.verification_status IN ("+placeholders(len(f.Verification))+")")
+		for _, v := range f.Verification {
+			args = append(args, v)
+		}
+	}
 	if term := strings.TrimSpace(f.Search); term != "" {
 		like := "%" + escapeLike(term) + "%"
 		search := []string{
@@ -395,7 +413,7 @@ func (db *DB) ListRequests(ctx context.Context, f RequestFilter) ([]RequestSumma
 	}
 	query := `SELECT r.id, r.endpoint_id, e.name, r.source, r.replay_of, r.method, r.path, r.raw_query,
 		r.response_status, r.duration_us, r.body_size, r.body_truncated, r.content_type, r.received_at,
-		r.redactions != '[]'
+		r.redactions != '[]', r.verification_status, r.verification_reason
 		FROM captured_requests r JOIN endpoints e ON e.id = r.endpoint_id` + where +
 		" ORDER BY " + col + " " + dir + ", r.id " + dir + " LIMIT ? OFFSET ?"
 	rows, err := db.r.QueryContext(ctx, query, append(args, limit, f.Offset)...)
@@ -414,7 +432,7 @@ func (db *DB) ListRequests(ctx context.Context, f RequestFilter) ([]RequestSumma
 		)
 		if err := rows.Scan(&s.ID, &s.EndpointID, &s.EndpointName, &s.Source, &replayOf, &s.Method, &s.Path,
 			&s.RawQuery, &s.ResponseStatus, &durationUS, &s.BodySize, &truncated, &s.ContentType, &received,
-			&redacted); err != nil {
+			&redacted, &s.VerificationStatus, &s.VerificationReason); err != nil {
 			return nil, 0, err
 		}
 		if replayOf.Valid {
