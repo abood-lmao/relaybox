@@ -22,6 +22,7 @@ import (
 
 	"github.com/abood-lmao/relaybox/internal/config"
 	"github.com/abood-lmao/relaybox/internal/fixture"
+	"github.com/abood-lmao/relaybox/internal/har"
 	"github.com/abood-lmao/relaybox/internal/logging"
 	"github.com/abood-lmao/relaybox/internal/retention"
 	"github.com/abood-lmao/relaybox/internal/server"
@@ -46,7 +47,7 @@ Usage:
 Commands:
   serve      Start the server: dashboard, API, and capture endpoints
   cleanup    Apply the retention policy to the database now
-  export     Write captured requests to a fixture file
+  export     Write captured requests to a fixture file or a HAR file
   doctor     Check the configuration, database, and port
   version    Print version information
   help       Show help for a command
@@ -84,13 +85,15 @@ Flags:
 	"export": `Usage: relaybox export [flags]
 
 Writes the latest captured requests to a fixture file that can be imported
-into any Relaybox endpoint. Current redaction rules are applied again, and
-endpoint URLs and sender addresses are left out.
+into any Relaybox endpoint, or to a HAR 1.2 file. Current redaction rules are
+applied again. Fixture files leave out endpoint URLs and sender addresses.
+HAR files include the capture URL and keep redacted values redacted.
 
 Flags:
   --endpoint NAME|ID  Only export requests from this endpoint
   --limit N           Number of requests, newest first (default 100, at most 1000)
   --out FILE          Output file (default: standard output)
+  --format NAME       fixture (default) or har
   --no-bodies         Leave request bodies out
   --database PATH     SQLite database file (RELAYBOX_DATABASE_PATH)
 `,
@@ -327,10 +330,15 @@ func (r *runner) export(args []string) int {
 	endpoint := fs.String("endpoint", "", "")
 	limit := fs.Int("limit", 100, "")
 	out := fs.String("out", "", "")
+	format := fs.String("format", "fixture", "")
 	noBodies := fs.Bool("no-bodies", false, "")
 	dbPath := fs.String("database", "", "")
 	if code, done := r.parse(fs, args); done {
 		return code
+	}
+	if *format != "fixture" && *format != "har" {
+		r.errorf("--format must be fixture or har")
+		return ExitUsage
 	}
 	if *limit < 1 || *limit > fixture.MaxRequests {
 		r.errorf("--limit must be between 1 and %d", fixture.MaxRequests)
@@ -369,12 +377,22 @@ func (r *runner) export(args []string) int {
 		r.errorf("%v", err)
 		return ExitError
 	}
-	f := fixture.Build(reqs, set.Current().Policy, fixture.BuildOptions{
-		IncludeBodies: !*noBodies,
-		Generator:     "relaybox " + version.Version,
-		Now:           time.Now(),
-	})
-	data, err := json.MarshalIndent(f, "", "  ")
+	var data []byte
+	if *format == "har" {
+		doc := har.Build(reqs, set.Current().Policy, har.BuildOptions{
+			IncludeBodies: !*noBodies,
+			Version:       version.Version,
+			PublicBaseURL: cfg.PublicBaseURL,
+		})
+		data, err = json.MarshalIndent(doc, "", "  ")
+	} else {
+		f := fixture.Build(reqs, set.Current().Policy, fixture.BuildOptions{
+			IncludeBodies: !*noBodies,
+			Generator:     "relaybox " + version.Version,
+			Now:           time.Now(),
+		})
+		data, err = json.MarshalIndent(f, "", "  ")
+	}
 	if err != nil {
 		r.errorf("%v", err)
 		return ExitError

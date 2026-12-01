@@ -17,6 +17,7 @@ import (
 
 	"github.com/abood-lmao/relaybox/internal/capture"
 	"github.com/abood-lmao/relaybox/internal/fixture"
+	"github.com/abood-lmao/relaybox/internal/har"
 	"github.com/abood-lmao/relaybox/internal/mockresp"
 	"github.com/abood-lmao/relaybox/internal/settings"
 	"github.com/abood-lmao/relaybox/internal/storage"
@@ -274,6 +275,24 @@ func TestExport(t *testing.T) {
 	_ = json.Unmarshal(data, &f)
 	if len(f.Requests) != 3 || f.Requests[0].Body != nil || !f.Requests[0].BodyOmitted {
 		t.Fatalf("no-bodies export = %+v", f.Requests)
+	}
+
+	r = run(t, dbEnv(path), "export", "--format", "har", "--limit", "1")
+	if r.code != 0 {
+		t.Fatalf("har export: %+v", r)
+	}
+	var doc har.File
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not HAR: %v\n%s", err, r.stdout)
+	}
+	if doc.Log.Version != har.Version || len(doc.Log.Entries) != 1 {
+		t.Fatalf("har = %+v", doc.Log)
+	}
+	if strings.Contains(r.stdout, "live-key") {
+		t.Errorf("har export contains secrets:\n%s", r.stdout)
+	}
+	if r := run(t, dbEnv(path), "export", "--format", "csv"); r.code != 2 {
+		t.Errorf("bad format: %+v", r)
 	}
 
 	if r := run(t, dbEnv(path), "export", "--endpoint", "Shipping"); r.code != 1 || !strings.Contains(r.stderr, "Shipping") {
