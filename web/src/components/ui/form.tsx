@@ -46,7 +46,8 @@ export function Field({ label, hint, error, children, className, aside }: FieldP
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  const describedBy = [hint ? hintId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined;
+  const describedBy =
+    [!error && hint ? hintId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined;
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
       <div className="flex items-baseline justify-between gap-2">
@@ -84,7 +85,7 @@ export function Switch({ checked, onChange, label, disabled, showLabel }: Switch
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={showLabel ? undefined : label}
+        aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
