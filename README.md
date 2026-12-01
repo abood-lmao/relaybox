@@ -33,9 +33,10 @@ Relaybox is a self-hosted tool for debugging webhooks. Create an endpoint, point
 - **Search and filters.** Server-side pagination, filters for endpoint, method, status, source, and date range, sorting, and text search across paths, headers, and bodies.
 - **Live updates.** New requests appear as they arrive, without refreshing.
 - **Redaction before storage.** Authorization headers, cookies, API keys, passwords, tokens, and other configured headers and fields are replaced with `[REDACTED]` before anything is written to disk, and are marked in the dashboard.
+- **Signature verification.** An endpoint can check a Stripe, GitHub, Shopify, Slack, or generic HMAC signature against a secret you provide. The check uses the raw body, before redaction, and each request is marked verified, failed, or not checked.
 - **Replay.** Send a captured request again, to another endpoint or to a URL, with the method, headers, and body editable. URL replays need explicit confirmation and are protected against reaching private networks and cloud metadata services.
 - **Compare.** Put two requests side by side. JSON bodies are compared by path, so you see which fields changed, not which lines.
-- **Fixtures.** Export requests to a JSON file with secrets redacted, and import them into any endpoint later. Copy any request as a curl command.
+- **Fixtures and HAR.** Export requests to a JSON fixture with secrets redacted, and import them into any endpoint later. Export the same requests as HAR 1.2. Copy any request as a curl command.
 - **Retention.** Keep requests for a number of days and up to a maximum count, run cleanup on demand, and delete single requests, a selection, an endpoint's requests, or everything.
 - **Small footprint.** One binary, one SQLite file, no external services. The container image is about 25 MB and runs as an unprivileged user.
 - **Scriptable.** Everything in the dashboard uses a documented REST API with an OpenAPI description.
@@ -72,7 +73,7 @@ Comparing two requests:
 - **To build from source:** Go 1.26 or newer and Node.js 22.12 or newer with npm. `make` is optional.
 - **To use the container image:** Docker. The Compose file needs Docker Compose 2.24 or newer.
 
-There are no prebuilt releases yet, so for now you build Relaybox yourself or use Docker.
+Prebuilt binaries and a container image are published with each release, starting at v0.1.0. You can also build from source.
 
 ## Quick start
 
@@ -99,6 +100,36 @@ Then:
 5. Inspect the captured request in the dashboard. It appears without a refresh.
 
 ## Installation
+
+### Release binaries
+
+Each release on the [releases page](https://github.com/abood-lmao/relaybox/releases) has archives for Linux, macOS, and Windows, on `amd64` and `arm64`, plus `checksums.txt` and an SBOM for each archive. The file names look like `relaybox_0.1.0_linux_amd64.tar.gz`. Windows archives are zip files and contain `relaybox.exe`.
+
+```sh
+# Linux amd64. Pick the archive that matches your system.
+curl -sL -o relaybox.tar.gz https://github.com/abood-lmao/relaybox/releases/download/v0.1.0/relaybox_0.1.0_linux_amd64.tar.gz
+tar -xzf relaybox.tar.gz
+./relaybox version
+./relaybox serve
+```
+
+On Windows, download `relaybox_0.1.0_windows_amd64.zip` (or `windows_arm64`), extract it, and run `.\relaybox.exe serve`.
+
+Check the archive against `checksums.txt` from the same release before you run it. `relaybox version` prints the version, commit, and build date that were set when the archive was built.
+
+### Container image
+
+The same tag publishes `ghcr.io/abood-lmao/relaybox`, for `linux/amd64` and `linux/arm64`. `0.1.0` and `v0.1.0` point at that release. `latest` points at the newest stable release.
+
+```sh
+docker pull ghcr.io/abood-lmao/relaybox:0.1.0
+docker run -d --name relaybox -p 127.0.0.1:8787:8787 -v relaybox-data:/data \
+  -e RELAYBOX_ALLOW_REMOTE_DASHBOARD=true \
+  -e RELAYBOX_DASHBOARD_TOKEN="$(openssl rand -base64 32)" \
+  ghcr.io/abood-lmao/relaybox:0.1.0
+```
+
+The image runs as an unprivileged user, with a read-only root filesystem in the Compose file below. See [Docker](#docker) for the token and for building the image yourself.
 
 ### From source
 
@@ -191,11 +222,15 @@ Invalid values stop the server with a message that names the problem. [docs/conf
 
 ## Docker
 
+Build the image from this repository:
+
 ```sh
 cp .env.example .env
 # Set RELAYBOX_DASHBOARD_TOKEN in .env, for example to the output of: openssl rand -base64 32
 docker compose up -d --build
 ```
+
+Or use the published image instead of building. Replace the `build` and `image` lines in `docker-compose.yml` with `image: ghcr.io/abood-lmao/relaybox:0.1.0`, then run `docker compose up -d` without `--build`.
 
 Open <http://127.0.0.1:8787> and sign in with the token.
 
@@ -218,7 +253,7 @@ In this mode, replay to URLs is off unless you set `RELAYBOX_ALLOW_REMOTE_REPLAY
 ```text
 relaybox serve      Start the server
 relaybox cleanup    Apply the retention policy now
-relaybox export     Write recent requests to a fixture file
+relaybox export     Write recent requests to a fixture file or a HAR file
 relaybox doctor     Check the configuration, database, dashboard files, and port
 relaybox version    Print version information
 relaybox help       Show help for a command
@@ -231,6 +266,7 @@ relaybox serve --port 9000 --database ~/relaybox/dev.db
 relaybox doctor
 relaybox cleanup --dry-run
 relaybox export --endpoint "Payments staging" --limit 50 --out payments.json
+relaybox export --format har --endpoint "Payments staging" --out payments.har
 ```
 
 Exit codes are `0` for success, `1` for failure, and `2` for invalid usage or configuration.
@@ -284,13 +320,10 @@ On Windows without make, `.\scripts\dev.ps1` starts the development servers. Ple
 
 ## Roadmap
 
-Ideas for after the first release, not commitments:
+Ideas for later releases, not commitments:
 
-- Prebuilt binaries and container images for each release
-- Signature verification helpers that check an HMAC signature against a secret you provide
 - Notes and labels on captured requests
 - Per-endpoint redaction rules
-- HAR export
 
 Not planned: hosted or multi-tenant features, accounts and billing, external databases or queues, automatic forwarding of captured requests, and telemetry. Relaybox aims to stay a small tool that one developer can run and understand.
 
