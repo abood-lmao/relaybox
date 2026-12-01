@@ -2,7 +2,8 @@ import { Repeat2, Upload } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { REDACTED, STATUS_TEXT, statusClass } from "../lib/http";
-import type { Source } from "../types/api";
+import type { Source, Verification } from "../types/api";
+import { Badge } from "./ui/misc";
 
 const methodColor: Record<string, string> = {
   GET: "text-m-get",
@@ -68,6 +69,24 @@ export function StatusDot({ status }: { status: number }) {
         c === "1xx" && "bg-muted",
       )}
     />
+  );
+}
+
+export function VerificationBadge({ verification }: { verification: Verification }) {
+  if (verification.status === "not_configured") {
+    return (
+      <span className="text-xs text-faint" title="This endpoint was not checking signatures">
+        not checked
+      </span>
+    );
+  }
+  if (verification.status === "verified") {
+    return <Badge tone="ok">verified</Badge>;
+  }
+  return (
+    <span title={verification.reason || "The signature check failed"}>
+      <Badge tone="err">failed</Badge>
+    </span>
   );
 }
 

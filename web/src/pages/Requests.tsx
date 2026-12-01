@@ -27,7 +27,7 @@ const SORTS: Record<string, { label: string; sort: string; order: string }> = {
   status: { label: "Status, high to low", sort: "status", order: "desc" },
 };
 
-const FILTER_KEYS = ["endpoint_id", "method", "status", "source", "from", "to", "q"] as const;
+const FILTER_KEYS = ["endpoint_id", "method", "status", "source", "verification", "from", "to", "q"] as const;
 
 /** Converts a datetime-local value to RFC 3339 for the API. */
 function toRFC3339(local: string): string | undefined {
@@ -51,6 +51,7 @@ export function RequestsPage() {
     method: get("method") || undefined,
     status: get("status") || undefined,
     source: get("source") || undefined,
+    verification: get("verification") || undefined,
     from: toRFC3339(get("from")),
     to: toRFC3339(get("to")),
     q: get("q") || undefined,
@@ -129,6 +130,16 @@ export function RequestsPage() {
           <option value="capture">Captured</option>
           <option value="replay">Replayed</option>
           <option value="import">Imported</option>
+        </FilterSelect>
+        <FilterSelect
+          label="Signature"
+          value={get("verification")}
+          onChange={(v) => update({ verification: v })}
+        >
+          <option value="">Any signature</option>
+          <option value="verified">Verified</option>
+          <option value="failed">Failed</option>
+          <option value="not_configured">Not checked</option>
         </FilterSelect>
         <label className="flex flex-col gap-1 text-xs text-muted">
           From

@@ -16,6 +16,7 @@ import type {
   ResponseInfo,
   Session,
   Settings,
+  SignatureInput,
   SettingsPatch,
   Stats,
 } from "../types/api";
@@ -125,6 +126,7 @@ export interface EndpointInput {
   enabled?: boolean;
   mock_response?: MockResponse;
   max_body_bytes?: number | null;
+  signature?: SignatureInput;
 }
 
 export const api = {

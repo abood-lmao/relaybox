@@ -168,6 +168,46 @@ describe("Endpoint detail page", () => {
     });
   });
 
+  it("saves a signing secret and does not show it back", async () => {
+    const secret = "endpoint-signing-secret";
+    let current = ep;
+    const { calls } = mockApi({
+      "GET /api/v1/endpoints/2": () => ({ body: current }),
+      "PATCH /api/v1/endpoints/2": () => {
+        current = {
+          ...current,
+          signature: {
+            ...current.signature,
+            enabled: true,
+            preset: "github",
+            secret_set: true,
+            header: "X-Hub-Signature-256",
+            algorithm: "sha256",
+            encoding: "hex",
+            prefix: "sha256=",
+          },
+        };
+        return { body: current };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/endpoints/2");
+
+    await user.click(await screen.findByRole("switch", { name: "Verify signatures" }));
+    await user.selectOptions(screen.getByLabelText("Scheme"), "github");
+    await user.type(screen.getByLabelText("Signing secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save signature settings" }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const sent = calls.find((c) => c.method === "PATCH")!.body as {
+      signature: { secret?: string; preset?: string; enabled?: boolean };
+    };
+    expect(sent.signature).toMatchObject({ enabled: true, preset: "github", secret });
+    expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
+    expect(await screen.findByText(/A secret is stored/)).toBeInTheDocument();
+    expect(screen.getByText("Signature settings saved. The secret is not shown again.")).toBeInTheDocument();
+  });
+
   it("asks before deleting the endpoint", async () => {
     const { calls } = mockApi({
       "GET /api/v1/endpoints/2": { body: ep },

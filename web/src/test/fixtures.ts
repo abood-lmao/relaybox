@@ -44,6 +44,16 @@ export function endpoint(over: Partial<Endpoint> = {}): Endpoint {
     effective_max_body_bytes: 1048576,
     request_count: 0,
     last_request_at: null,
+    signature: {
+      enabled: false,
+      preset: "",
+      secret_set: false,
+      header: "",
+      algorithm: "",
+      encoding: "",
+      prefix: "",
+      tolerance_seconds: 300,
+    },
     created_at: "2026-10-10T10:00:00Z",
     updated_at: "2026-10-10T10:00:00Z",
     ...over,
@@ -66,6 +76,7 @@ export function summary(over: Partial<RequestSummary> = {}): RequestSummary {
     content_type: "application/json",
     received_at: "2026-10-10T10:05:00Z",
     redacted: false,
+    verification: { status: "not_configured" },
     ...over,
   };
 }

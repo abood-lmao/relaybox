@@ -38,6 +38,7 @@ describe("Requests page", () => {
     expect(row.querySelectorAll(".redacted").length).toBeGreaterThan(0);
     expect(link).toHaveAttribute("href", "/requests/2");
     expect(screen.getByText("1–2 of 2")).toBeInTheDocument();
+    expect(within(row).getByText("not checked")).toBeInTheDocument();
   });
 
   it("sends filters to the API and keeps them in the address", async () => {
@@ -52,11 +53,13 @@ describe("Requests page", () => {
 
     await user.selectOptions(screen.getByLabelText("Method"), "PUT");
     await user.selectOptions(screen.getByLabelText("Status"), "5xx");
+    await user.selectOptions(screen.getByLabelText("Signature"), "failed");
 
     await waitFor(() => expect(screen.queryByRole("link", { name: "/orders" })).not.toBeInTheDocument());
     const last = calls.filter((c) => c.path === "/api/v1/requests").at(-1)!;
     expect(last.url.searchParams.get("method")).toBe("PUT");
     expect(last.url.searchParams.get("status")).toBe("5xx");
+    expect(last.url.searchParams.get("verification")).toBe("failed");
     expect(last.url.searchParams.get("sort")).toBe("received_at");
     expect(last.url.searchParams.get("order")).toBe("desc");
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
