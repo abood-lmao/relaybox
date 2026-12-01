@@ -45,19 +45,19 @@ Relaybox is a self-hosted tool for debugging webhooks. Create an endpoint, point
 
 The overview, in the dark theme:
 
-![Overview page in the dark theme, showing request counts, hourly volume, response status codes, recent requests, and the most active endpoints](docs/screenshots/overview-dark.png)
+![Overview page in the dark theme, showing request counts, hourly volume, response status codes, recent requests with signature results, and the most active endpoints](docs/screenshots/overview-dark.png)
 
-The request list, with filters and redaction marks:
+The request list, with filters, signature results, and redaction marks:
 
-![Request list with filters for endpoint, method, status, source, and date range. A query string shows a token replaced with REDACTED.](docs/screenshots/requests.png)
+![Request list with filters for endpoint, method, status, source, signature result, and date range. A failed signature shows its reason, and a query string shows a token replaced with REDACTED.](docs/screenshots/requests.png)
 
-A JSON body as a tree. The `client_secret` was redacted before storage, and the 16-digit `ledger_id` keeps its exact value:
+A JSON body as a tree. The request is marked verified, the `client_secret` was redacted before storage, and the 16-digit `ledger_id` keeps its exact value:
 
-![Request detail page showing a JSON body as a collapsible tree, with a redacted client_secret and a large integer shown exactly](docs/screenshots/request-body.png)
+![Request detail page showing a verified webhook, a HAR export, and a JSON body as a collapsible tree, with a redacted client_secret and a large integer shown exactly](docs/screenshots/request-body.png)
 
-An endpoint, with its URL, example commands, mock response, body limit, and fixture import and export:
+An endpoint, with its URL, example commands, mock response, body limit, and signature verification:
 
-![Endpoint page with the endpoint URL, a copyable curl example, mock response settings, body size limit, fixture export and import, and delete options](docs/screenshots/endpoint-detail.png)
+![Endpoint page with the capture URL, a curl example, mock response settings, and Stripe signature verification. The signing secret is stored and is not shown.](docs/screenshots/endpoint-detail.png)
 
 Replaying a request. Redacted headers are not selected, and framing headers such as `Host` are never forwarded:
 
