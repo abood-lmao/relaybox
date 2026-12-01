@@ -436,16 +436,22 @@ paths:
       - $ref: "#/components/parameters/ID"
     get:
       tags: [Fixtures]
-      summary: Export one request as a fixture
-      description: The current redaction rules are applied again. Endpoint URLs, internal IDs, the Host header, and sender addresses are left out.
+      summary: Export one request
+      description: |
+        `format=fixture` (the default) writes a Relaybox fixture. Endpoint URLs, internal IDs, the Host header, and sender addresses are left out.
+        `format=har` writes a HAR 1.2 document. The capture URL is included. Redacted values stay redacted in both formats, and the current redaction rules are applied again.
       parameters:
         - { name: include_body, in: query, schema: { type: boolean, default: true } }
+        - { name: format, in: query, schema: { type: string, enum: [fixture, har], default: fixture } }
       responses:
         "200":
-          description: Fixture file (downloaded as an attachment).
+          description: Fixture or HAR file (downloaded as an attachment).
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Fixture" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Fixture"
+                  - $ref: "#/components/schemas/HAR"
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/requests/compare:
     post:
@@ -479,7 +485,7 @@ paths:
   /api/v1/fixtures/export:
     post:
       tags: [Fixtures]
-      summary: Export several requests as a fixture
+      summary: Export several requests as a fixture or a HAR file
       requestBody:
         required: true
         content:
@@ -496,12 +502,20 @@ paths:
                   description: Export the latest requests of this endpoint (used when request_ids is empty).
                 limit: { type: integer, minimum: 1, maximum: 1000, default: 100 }
                 include_bodies: { type: boolean, default: true }
+                format:
+                  type: string
+                  enum: [fixture, har]
+                  default: fixture
+                  description: fixture writes a Relaybox fixture. har writes HAR 1.2. Redacted values stay redacted.
       responses:
         "200":
-          description: Fixture file (downloaded as an attachment).
+          description: Fixture or HAR file (downloaded as an attachment).
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Fixture" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Fixture"
+                  - $ref: "#/components/schemas/HAR"
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/fixtures/import:
@@ -904,6 +918,27 @@ components:
         reason:
           type: string
           description: Present when status is failed. It does not include the secret or the signature.
+    HAR:
+      type: object
+      description: |
+        A HAR 1.2 document. Redacted values stay redacted. Relaybox records only
+        the total handling time, reported as `timings.wait`; other phases are -1.
+        The HTTP version is recorded as HTTP/1.1. Binary bodies are base64, with
+        `content.encoding` set to `base64` on responses and a comment on request bodies.
+      properties:
+        log:
+          type: object
+          properties:
+            version: { type: string, const: "1.2" }
+            creator:
+              type: object
+              properties:
+                name: { type: string }
+                version: { type: string }
+            entries:
+              type: array
+              items: { type: object }
+            comment: { type: string }
     Body:
       type: object
       description: |

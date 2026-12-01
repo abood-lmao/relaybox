@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/abood-lmao/relaybox/internal/fixture"
+	"github.com/abood-lmao/relaybox/internal/har"
 )
 
 func TestExportImportRoundTrip(t *testing.T) {
@@ -104,6 +105,53 @@ func TestExportOptions(t *testing.T) {
 	expectError(t, h.do("POST", "/api/v1/fixtures/export", map[string]any{"endpoint_id": ep.ID, "limit": 5000}), 400, "invalid_input")
 	expectError(t, h.do("POST", "/api/v1/fixtures/export", map[string]any{"endpoint_id": 999}), 404, "not_found")
 	expectError(t, h.do("POST", "/api/v1/fixtures/export", map[string]any{"request_ids": []int64{999}}), 404, "not_found")
+	expectError(t, h.do("POST", "/api/v1/fixtures/export", map[string]any{"request_ids": []int64{latest}, "format": "xml"}), 400, "invalid_parameter")
+}
+
+func TestHARExport(t *testing.T) {
+	h := newHarness(t)
+	ep := h.createEndpoint("orders", nil)
+	h.hook(ep, "POST", "/created?token=secret-token", `{"password":"s3cret","id":7}`,
+		"Content-Type", "application/json")
+	id := h.latestRequestID(ep)
+
+	w := h.do("GET", "/api/v1/requests/"+itoa(id)+"/export?format=har", nil)
+	expectStatus(t, w, 200)
+	if cd := w.Header().Get("Content-Disposition"); !strings.Contains(cd, ".har") {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+	if strings.Contains(w.Body.String(), "s3cret") || strings.Contains(w.Body.String(), "secret-token") {
+		t.Fatalf("HAR contains a secret:\n%s", w.Body.String())
+	}
+	var doc har.File
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Log.Version != "1.2" || len(doc.Log.Entries) != 1 {
+		t.Fatalf("har = %+v", doc.Log)
+	}
+	entry := doc.Log.Entries[0]
+	if entry.Request.Method != "POST" || !strings.Contains(entry.Request.URL, "/hooks/"+ep.PublicID+"/created") {
+		t.Fatalf("request = %+v", entry.Request)
+	}
+	if entry.Request.PostData == nil || !strings.Contains(entry.Request.PostData.Text, "[REDACTED]") {
+		t.Fatalf("body = %+v", entry.Request.PostData)
+	}
+	if entry.Response.Status != 200 || entry.Cache != (har.Cache{}) {
+		t.Fatalf("response = %+v", entry.Response)
+	}
+
+	w = h.do("POST", "/api/v1/fixtures/export", map[string]any{
+		"request_ids": []int64{id}, "format": "har", "include_bodies": false,
+	})
+	expectStatus(t, w, 200)
+	doc = har.File{}
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Log.Entries[0].Request.PostData != nil {
+		t.Fatalf("body was included: %+v", doc.Log.Entries[0].Request.PostData)
+	}
 }
 
 func TestImportRejectsInvalidFixtures(t *testing.T) {
