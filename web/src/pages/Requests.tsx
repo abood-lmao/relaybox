@@ -292,7 +292,8 @@ function Results({
     onError: (err) => toast.error(errorMessage(err)),
   });
   const exportSelected = useMutation({
-    mutationFn: () => api.exportFixture({ request_ids: ids, include_bodies: true }),
+    mutationFn: (format: "fixture" | "har") =>
+      api.exportFixture({ request_ids: ids, include_bodies: true, format }),
     onError: (err) => toast.error(errorMessage(err)),
   });
 
@@ -366,10 +367,18 @@ function Results({
           <Button
             size="sm"
             icon={<Download className="size-3.5" aria-hidden />}
-            loading={exportSelected.isPending}
-            onClick={() => exportSelected.mutate()}
+            loading={exportSelected.isPending && exportSelected.variables === "fixture"}
+            onClick={() => exportSelected.mutate("fixture")}
           >
-            Export
+            Export fixture
+          </Button>
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportSelected.isPending && exportSelected.variables === "har"}
+            onClick={() => exportSelected.mutate("har")}
+          >
+            Export HAR
           </Button>
           <Button
             size="sm"

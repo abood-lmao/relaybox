@@ -165,6 +165,7 @@ describe("Endpoint detail page", () => {
       endpoint_id: 2,
       limit: 100,
       include_bodies: true,
+      format: "fixture",
     });
   });
 

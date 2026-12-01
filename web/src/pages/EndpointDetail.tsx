@@ -567,8 +567,13 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
   const [importErrors, setImportErrors] = useState<string[] | null>(null);
 
   const exportMutation = useMutation({
-    mutationFn: () =>
-      api.exportFixture({ endpoint_id: ep.id, limit: Number(limit) || 100, include_bodies: includeBodies }),
+    mutationFn: (format: "fixture" | "har") =>
+      api.exportFixture({
+        endpoint_id: ep.id,
+        limit: Number(limit) || 100,
+        include_bodies: includeBodies,
+        format,
+      }),
     onError: (err) => toast.error(errorMessage(err)),
   });
   const importMutation = useMutation({
@@ -608,15 +613,26 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
           <Checkbox checked={includeBodies} onChange={(e) => setIncludeBodies(e.target.checked)} />
           Include bodies
         </label>
-        <Button
-          size="sm"
-          icon={<Download className="size-3.5" aria-hidden />}
-          loading={exportMutation.isPending}
-          disabled={ep.request_count === 0}
-          onClick={() => exportMutation.mutate()}
-        >
-          Export fixture
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportMutation.isPending && exportMutation.variables === "fixture"}
+            disabled={ep.request_count === 0}
+            onClick={() => exportMutation.mutate("fixture")}
+          >
+            Export fixture
+          </Button>
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportMutation.isPending && exportMutation.variables === "har"}
+            disabled={ep.request_count === 0}
+            onClick={() => exportMutation.mutate("har")}
+          >
+            Export HAR
+          </Button>
+        </div>
       </div>
       <div className="space-y-2 border-t border-line pt-4">
         <h3 className="text-xs font-medium">Import</h3>

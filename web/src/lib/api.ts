@@ -170,16 +170,22 @@ export const api = {
 
   bodyDownloadURL: (id: number, part: "request" | "response" = "request") =>
     `/api/v1/requests/${id}/body${query({ part })}`,
-  requestExportURL: (id: number, includeBody = true) =>
-    `/api/v1/requests/${id}/export${includeBody ? "" : "?include_body=false"}`,
+  requestExportURL: (id: number, includeBody = true, format: "fixture" | "har" = "fixture") => {
+    const params: Record<string, string> = {};
+    if (!includeBody) params.include_body = "false";
+    if (format !== "fixture") params.format = format;
+    return `/api/v1/requests/${id}/export${query(params)}`;
+  },
   exportFixture: async (input: {
     request_ids?: number[];
     endpoint_id?: number;
     limit?: number;
     include_bodies?: boolean;
+    format?: "fixture" | "har";
   }) => {
     const res = await send("POST", "/api/v1/fixtures/export", input);
-    saveBlob(await res.blob(), filenameFrom(res, "relaybox-fixture.json"));
+    const fallback = input.format === "har" ? "relaybox.har" : "relaybox-fixture.json";
+    saveBlob(await res.blob(), filenameFrom(res, fallback));
   },
   importFixture: (endpointId: number, fileText: string) =>
     request<ImportResult>("POST", `/api/v1/fixtures/import${query({ endpoint_id: endpointId })}`, fileText),

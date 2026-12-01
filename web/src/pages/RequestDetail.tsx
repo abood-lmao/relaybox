@@ -219,7 +219,11 @@ function Actions({ req }: { req: RequestDetail }) {
       </Button>
       <a href={api.requestExportURL(req.id)} download className={buttonClass()}>
         <Download className="size-3.5" aria-hidden />
-        Export
+        Fixture
+      </a>
+      <a href={api.requestExportURL(req.id, true, "har")} download className={buttonClass()}>
+        <Download className="size-3.5" aria-hidden />
+        HAR
       </a>
       <Button
         variant="ghost"
