@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
+# The build stages run on the build machine and cross-compile, so multi-arch
+# images do not need emulation.
+
 # 1. Dashboard
-FROM node:26-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -10,7 +13,7 @@ COPY web/ ./
 RUN mkdir -p /src/internal/webui/static && npm run build
 
 # 2. Binary
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOTOOLCHAIN=auto
 COPY go.mod go.sum ./
@@ -22,13 +25,26 @@ COPY --from=web /src/internal/webui/static/dist internal/webui/static/dist
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
-RUN go build -trimpath \
+ARG TARGETOS
+ARG TARGETARCH
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/abood-lmao/relaybox/internal/version.Version=${VERSION} -X github.com/abood-lmao/relaybox/internal/version.Commit=${COMMIT} -X github.com/abood-lmao/relaybox/internal/version.Date=${DATE}" \
       -o /out/relaybox ./cmd/relaybox \
  && mkdir -p /out/data
 
 # 3. Runtime: no shell, no package manager, runs as uid 65532.
 FROM gcr.io/distroless/static-debian12:nonroot
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
+LABEL org.opencontainers.image.title="relaybox" \
+      org.opencontainers.image.description="Self-hosted webhook debugger" \
+      org.opencontainers.image.url="https://github.com/abood-lmao/relaybox" \
+      org.opencontainers.image.source="https://github.com/abood-lmao/relaybox" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.created="${DATE}"
 COPY --from=build /out/relaybox /relaybox
 COPY --from=build --chown=65532:65532 /out/data /data
 ENV RELAYBOX_HOST=0.0.0.0 \

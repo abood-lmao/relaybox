@@ -70,4 +70,4 @@ clean: ## Remove build output (keeps your data directory)
 	rm -rf bin coverage web/coverage internal/webui/static/dist
 
 docker: ## Build the container image
-	docker build -t relaybox:local --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+	docker build -t relaybox:local --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) .
