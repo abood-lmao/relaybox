@@ -30,7 +30,7 @@ Relaybox is a self-hosted tool for debugging webhooks. Create an endpoint, point
 - **Mock responses.** Choose the status, content type, headers, body, and an optional delay that each endpoint answers with, and preview the result before saving.
 - **Complete capture.** Headers in their original order (including repeated ones), the raw query string, the body (up to a configurable limit, with truncation clearly marked), the sender's address, and how long the response took.
 - **Readable bodies.** JSON as a collapsible tree that keeps large numbers exact, plus formatted and raw views. URL-encoded forms as fields, multipart uploads as parts, and binary data as a hex dump. Captured content is always shown as text, never rendered as HTML.
-- **Search and filters.** Server-side pagination, filters for endpoint, method, status, source, and date range, sorting, and text search across paths, headers, and bodies.
+- **Search and filters.** Server-side pagination, filters for endpoint, method, status, source, signature result, and date range, sorting, and text search across paths, headers, and bodies.
 - **Live updates.** New requests appear as they arrive, without refreshing.
 - **Redaction before storage.** Authorization headers, cookies, API keys, passwords, tokens, and other configured headers and fields are replaced with `[REDACTED]` before anything is written to disk, and are marked in the dashboard.
 - **Signature verification.** An endpoint can check a Stripe, GitHub, Shopify, Slack, or generic HMAC signature against a secret you provide. The check uses the raw body, before redaction, and each request is marked verified, failed, or not checked.

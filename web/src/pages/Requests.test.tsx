@@ -41,6 +41,23 @@ describe("Requests page", () => {
     expect(within(row).getByText("not checked")).toBeInTheDocument();
   });
 
+  it("shows a failed signature and its reason", async () => {
+    mockApi({
+      "GET /api/v1/requests": page([
+        summary({
+          id: 4,
+          path: "/hooks",
+          verification: { status: "failed", reason: "signature does not match" },
+        }),
+      ]),
+    });
+    renderApp("/requests");
+    const link = await screen.findByRole("link", { name: "/hooks" });
+    const row = link.closest("tr")!;
+    expect(within(row).getByText("failed")).toBeInTheDocument();
+    expect(within(row).getByText("signature does not match")).toBeInTheDocument();
+  });
+
   it("sends filters to the API and keeps them in the address", async () => {
     const { calls } = mockApi({
       "GET /api/v1/endpoints": { body: { items: [endpoint({ request_count: 2 })] } },
@@ -154,5 +171,31 @@ describe("Requests page", () => {
 
     expect(await screen.findByText("$.amount")).toBeInTheDocument();
     expect(screen.getByText("The headers are identical.")).toBeInTheDocument();
+  });
+
+  it("exports the selection as HAR", async () => {
+    const { calls } = mockApi({
+      "GET /api/v1/endpoints": { body: { items: [endpoint({ request_count: 2 })] } },
+      "GET /api/v1/requests": page(rows),
+      "POST /api/v1/fixtures/export": {
+        body: { log: { version: "1.2", entries: [] } },
+        headers: { "Content-Disposition": 'attachment; filename="relaybox.har"' },
+      },
+    });
+    const createURL = vi.fn(() => "blob:har");
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: createURL, revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderApp("/requests");
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select request 2" }));
+    await user.click(screen.getByRole("button", { name: "Export HAR" }));
+
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/v1/fixtures/export")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/v1/fixtures/export")?.body).toEqual({
+      request_ids: [2],
+      include_bodies: true,
+      format: "har",
+    });
   });
 });

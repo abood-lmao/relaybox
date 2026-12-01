@@ -169,6 +169,31 @@ describe("Endpoint detail page", () => {
     });
   });
 
+  it("downloads a HAR export for the endpoint", async () => {
+    const epWithRequests = { ...ep, request_count: 3 };
+    const { calls } = mockApi({
+      "GET /api/v1/endpoints/2": { body: epWithRequests },
+      "POST /api/v1/fixtures/export": {
+        body: { log: { version: "1.2", entries: [] } },
+        headers: { "Content-Disposition": 'attachment; filename="relaybox.har"' },
+      },
+    });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:har", revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderApp("/endpoints/2");
+
+    await user.click(await screen.findByRole("button", { name: "Export HAR" }));
+
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/v1/fixtures/export")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/v1/fixtures/export")?.body).toEqual({
+      endpoint_id: 2,
+      limit: 100,
+      include_bodies: true,
+      format: "har",
+    });
+  });
+
   it("saves a signing secret and does not show it back", async () => {
     const secret = "endpoint-signing-secret";
     let current = ep;

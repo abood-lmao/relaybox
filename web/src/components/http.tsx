@@ -72,7 +72,13 @@ export function StatusDot({ status }: { status: number }) {
   );
 }
 
-export function VerificationBadge({ verification }: { verification: Verification }) {
+export function VerificationBadge({
+  verification,
+  showReason = false,
+}: {
+  verification: Verification;
+  showReason?: boolean;
+}) {
   if (verification.status === "not_configured") {
     return (
       <span className="text-xs text-faint" title="This endpoint was not checking signatures">
@@ -84,8 +90,14 @@ export function VerificationBadge({ verification }: { verification: Verification
     return <Badge tone="ok">verified</Badge>;
   }
   return (
-    <span title={verification.reason || "The signature check failed"}>
+    <span
+      className={cn("inline-flex items-center gap-1.5", showReason && "max-w-44")}
+      title={verification.reason || "The signature check failed"}
+    >
       <Badge tone="err">failed</Badge>
+      {showReason && verification.reason && (
+        <span className="truncate text-[11px] text-muted">{verification.reason}</span>
+      )}
     </span>
   );
 }

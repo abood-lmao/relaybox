@@ -155,7 +155,7 @@ export function RequestTable({
                   <StatusCode status={r.status} />
                 </td>
                 <td className={cell}>
-                  <VerificationBadge verification={r.verification} />
+                  <VerificationBadge verification={r.verification} showReason />
                 </td>
                 {!compact && (
                   <>

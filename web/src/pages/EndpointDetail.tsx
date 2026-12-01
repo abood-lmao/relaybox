@@ -43,7 +43,7 @@ export function EndpointDetailPage() {
     );
   }
   if (meta.isError) return <ErrorState error={meta.error} onRetry={() => meta.refetch()} />;
-  return <EndpointView endpoint={endpoint.data} meta={meta.data} />;
+  return <EndpointView key={endpoint.data.id} endpoint={endpoint.data} meta={meta.data} />;
 }
 
 function EndpointView({ endpoint: ep, meta }: { endpoint: Endpoint; meta: Meta }) {
@@ -410,6 +410,10 @@ function SignaturePanel({ endpoint: ep }: { endpoint: Endpoint }) {
         fields["signature.secret"] ??
           fields["signature.preset"] ??
           fields["signature.header"] ??
+          fields["signature.algorithm"] ??
+          fields["signature.encoding"] ??
+          fields["signature.prefix"] ??
+          fields["signature.tolerance_seconds"] ??
           errorMessage(err),
       );
     },
@@ -594,7 +598,7 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
   return (
     <Panel
       title="Fixtures"
-      description="Save requests to a JSON file, or load them back."
+      description="Save requests to a JSON fixture or a HAR file, or load a fixture back."
       bodyClassName="space-y-5 p-4"
     >
       <div className="space-y-2">

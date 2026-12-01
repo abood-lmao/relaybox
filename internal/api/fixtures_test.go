@@ -152,6 +152,24 @@ func TestHARExport(t *testing.T) {
 	if doc.Log.Entries[0].Request.PostData != nil {
 		t.Fatalf("body was included: %+v", doc.Log.Entries[0].Request.PostData)
 	}
+
+	w = h.do("POST", "/api/v1/fixtures/export", map[string]any{
+		"endpoint_id": ep.ID, "format": "har", "limit": 10,
+	})
+	expectStatus(t, w, 200)
+	if strings.Contains(w.Body.String(), "s3cret") || strings.Contains(w.Body.String(), "secret-token") {
+		t.Fatalf("endpoint HAR contains a secret:\n%s", w.Body.String())
+	}
+	doc = har.File{}
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Log.Entries) != 1 || doc.Log.Version != "1.2" {
+		t.Fatalf("endpoint har entries = %d", len(doc.Log.Entries))
+	}
+	if doc.Log.Entries[0].Request.PostData == nil || !strings.Contains(doc.Log.Entries[0].Request.PostData.Text, "[REDACTED]") {
+		t.Fatalf("endpoint har body = %+v", doc.Log.Entries[0].Request.PostData)
+	}
 }
 
 func TestImportRejectsInvalidFixtures(t *testing.T) {
