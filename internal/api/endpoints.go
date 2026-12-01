@@ -13,6 +13,7 @@ import (
 	"github.com/abood-lmao/relaybox/internal/mockresp"
 	"github.com/abood-lmao/relaybox/internal/storage"
 	"github.com/abood-lmao/relaybox/internal/validate"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 const maxEndpointNameLen = 80
@@ -46,11 +47,57 @@ func (a *API) getEndpoint(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+type signatureInput struct {
+	Enabled          *bool   `json:"enabled"`
+	Preset           *string `json:"preset"`
+	Secret           *string `json:"secret"`
+	Header           *string `json:"header"`
+	Algorithm        *string `json:"algorithm"`
+	Encoding         *string `json:"encoding"`
+	Prefix           *string `json:"prefix"`
+	ToleranceSeconds *int    `json:"tolerance_seconds"`
+}
+
+func applySignature(base verify.Config, in signatureInput) verify.Config {
+	if in.Enabled != nil {
+		base.Enabled = *in.Enabled
+	}
+	if in.Preset != nil {
+		base.Preset = *in.Preset
+	}
+	if in.Secret != nil {
+		base.Secret = *in.Secret
+	}
+	if in.Header != nil {
+		base.Header = *in.Header
+	}
+	if in.Algorithm != nil {
+		base.Algorithm = *in.Algorithm
+	}
+	if in.Encoding != nil {
+		base.Encoding = *in.Encoding
+	}
+	if in.Prefix != nil {
+		base.Prefix = *in.Prefix
+	}
+	if in.ToleranceSeconds != nil {
+		base.ToleranceSeconds = *in.ToleranceSeconds
+	}
+	return verify.Normalize(base)
+}
+
+func addSignatureErrors(errs validate.Errors, sig verify.Config) {
+	for k, v := range verify.Validate(sig) {
+		errs.Add(k, v)
+	}
+}
+
 type createEndpointInput struct {
 	Name         string           `json:"name"`
 	Enabled      *bool            `json:"enabled"`
 	MockResponse *mockresp.Config `json:"mock_response"`
 	MaxBodyBytes *int64           `json:"max_body_bytes"`
+	Signature    *signatureInput  `json:"signature"`
 }
 
 func (a *API) createEndpoint(w http.ResponseWriter, r *http.Request) error {
@@ -65,6 +112,11 @@ func (a *API) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 		mock = a.validateMock(*in.MockResponse, errs)
 	}
 	a.validateBodyLimit(in.MaxBodyBytes, errs)
+	sig := verify.Config{ToleranceSeconds: verify.DefaultTolerance}
+	if in.Signature != nil {
+		sig = applySignature(sig, *in.Signature)
+	}
+	addSignatureErrors(errs, sig)
 	if err := errs.Err(); err != nil {
 		return err
 	}
@@ -73,7 +125,7 @@ func (a *API) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 		enabled = *in.Enabled
 	}
 	e, err := a.db.CreateEndpoint(r.Context(), storage.NewEndpoint{
-		Name: name, Enabled: enabled, Mock: mock, MaxBodyBytes: in.MaxBodyBytes,
+		Name: name, Enabled: enabled, Mock: mock, MaxBodyBytes: in.MaxBodyBytes, Signature: sig,
 	})
 	if errors.Is(err, storage.ErrDuplicateName) {
 		return validate.Errors{"name": "Another endpoint already uses this name."}
@@ -94,6 +146,7 @@ type updateEndpointInput struct {
 	// MaxBodyBytes distinguishes "absent" (no change) from null (use the
 	// default limit), so it is decoded by hand.
 	MaxBodyBytes json.RawMessage `json:"max_body_bytes"`
+	Signature    json.RawMessage `json:"signature"`
 }
 
 func (a *API) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
@@ -103,6 +156,13 @@ func (a *API) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 	}
 	var in updateEndpointInput
 	if err := decodeJSON(w, r, &in, maxJSONBody); err != nil {
+		return err
+	}
+	current, err := a.db.GetEndpoint(r.Context(), id)
+	if errors.Is(err, storage.ErrNotFound) {
+		return notFound("Endpoint")
+	}
+	if err != nil {
 		return err
 	}
 	errs := validate.Errors{}
@@ -125,6 +185,21 @@ func (a *API) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 			} else {
 				u.MaxBodyBytes = &v
 				a.validateBodyLimit(&v, errs)
+			}
+		}
+	}
+	if len(in.Signature) > 0 {
+		if string(in.Signature) == "null" {
+			errs.Add("signature", "Must be an object.")
+		} else {
+			var sig signatureInput
+			if err := json.Unmarshal(in.Signature, &sig); err != nil {
+				errs.Add("signature", "Must be an object.")
+			} else {
+				merged := applySignature(current.Signature, sig)
+				addSignatureErrors(errs, merged)
+				u.SetSignature = true
+				u.Signature = merged
 			}
 		}
 	}
