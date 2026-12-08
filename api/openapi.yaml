@@ -257,6 +257,10 @@ paths:
           in: query
           description: Comma-separated sources.
           schema: { type: string, example: "capture,replay" }
+        - name: verification
+          in: query
+          description: Comma-separated signature results (`verified`, `failed`, `not_configured`).
+          schema: { type: string, example: "failed" }
         - name: from
           in: query
           description: RFC 3339 timestamp or YYYY-MM-DD date (inclusive).
@@ -432,16 +436,22 @@ paths:
       - $ref: "#/components/parameters/ID"
     get:
       tags: [Fixtures]
-      summary: Export one request as a fixture
-      description: The current redaction rules are applied again. Endpoint URLs, internal IDs, the Host header, and sender addresses are left out.
+      summary: Export one request
+      description: |
+        `format=fixture` (the default) writes a Relaybox fixture. Endpoint URLs, internal IDs, the Host header, and sender addresses are left out.
+        `format=har` writes a HAR 1.2 document. The capture URL is included. Redacted values stay redacted in both formats, and the current redaction rules are applied again.
       parameters:
         - { name: include_body, in: query, schema: { type: boolean, default: true } }
+        - { name: format, in: query, schema: { type: string, enum: [fixture, har], default: fixture } }
       responses:
         "200":
-          description: Fixture file (downloaded as an attachment).
+          description: Fixture or HAR file (downloaded as an attachment).
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Fixture" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Fixture"
+                  - $ref: "#/components/schemas/HAR"
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/requests/compare:
     post:
@@ -475,7 +485,7 @@ paths:
   /api/v1/fixtures/export:
     post:
       tags: [Fixtures]
-      summary: Export several requests as a fixture
+      summary: Export several requests as a fixture or a HAR file
       requestBody:
         required: true
         content:
@@ -492,12 +502,20 @@ paths:
                   description: Export the latest requests of this endpoint (used when request_ids is empty).
                 limit: { type: integer, minimum: 1, maximum: 1000, default: 100 }
                 include_bodies: { type: boolean, default: true }
+                format:
+                  type: string
+                  enum: [fixture, har]
+                  default: fixture
+                  description: fixture writes a Relaybox fixture. har writes HAR 1.2. Redacted values stay redacted.
       responses:
         "200":
-          description: Fixture file (downloaded as an attachment).
+          description: Fixture or HAR file (downloaded as an attachment).
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Fixture" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Fixture"
+                  - $ref: "#/components/schemas/HAR"
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/fixtures/import:
@@ -802,8 +820,49 @@ components:
         effective_max_body_bytes: { type: integer }
         request_count: { type: integer }
         last_request_at: { type: [string, "null"], format: date-time }
+        signature: { $ref: "#/components/schemas/Signature" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Signature:
+      type: object
+      description: |
+        Signature verification for an endpoint. The signing secret is write-only:
+        send it as `secret` when creating or changing it, and read `secret_set`
+        to learn whether one is stored. The value is never returned.
+      properties:
+        enabled: { type: boolean }
+        preset:
+          type: string
+          enum: ["", stripe, github, shopify, slack, hmac]
+          description: Empty when verification has never been configured.
+        secret_set: { type: boolean, readOnly: true }
+        secret:
+          type: string
+          writeOnly: true
+          minLength: 8
+          maxLength: 1024
+          description: Required to turn verification on. Omit it on update to keep the stored secret. An empty string clears it.
+        header: { type: string, description: Header that carries the signature. Presets fill this in. }
+        algorithm: { type: string, enum: ["", sha256, sha1, sha512] }
+        encoding: { type: string, enum: ["", hex, base64] }
+        prefix: { type: string, description: "Optional text before the digest, such as sha256=." }
+        tolerance_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          description: For Stripe and Slack, how far the timestamp may be from the time the request arrived. 0 skips that check. Default 300.
+    SignatureInput:
+      type: object
+      description: Fields accepted when creating or updating signature settings. `secret` is write-only.
+      properties:
+        enabled: { type: boolean }
+        preset: { type: string, enum: [stripe, github, shopify, slack, hmac] }
+        secret: { type: string, writeOnly: true, minLength: 8, maxLength: 1024 }
+        header: { type: string, maxLength: 128 }
+        algorithm: { type: string, enum: [sha256, sha1, sha512] }
+        encoding: { type: string, enum: [hex, base64] }
+        prefix: { type: string, maxLength: 64 }
+        tolerance_seconds: { type: integer, minimum: 0, maximum: 86400 }
     EndpointCreate:
       type: object
       required: [name]
@@ -812,6 +871,7 @@ components:
         enabled: { type: boolean, default: true }
         mock_response: { $ref: "#/components/schemas/MockResponse" }
         max_body_bytes: { type: [integer, "null"] }
+        signature: { $ref: "#/components/schemas/SignatureInput" }
     EndpointUpdate:
       type: object
       properties:
@@ -821,6 +881,9 @@ components:
         max_body_bytes:
           type: [integer, "null"]
           description: A number sets a per-endpoint limit; null returns to the default; leave it out to keep the current value.
+        signature:
+          $ref: "#/components/schemas/SignatureInput"
+          description: Leave it out to keep the current settings. Omit `secret` to keep the stored secret.
 
     EndpointRef:
       type: object
@@ -844,6 +907,38 @@ components:
         content_type: { type: string }
         received_at: { type: string, format: date-time }
         redacted: { type: boolean }
+        verification: { $ref: "#/components/schemas/Verification" }
+    Verification:
+      type: object
+      description: |
+        Result of checking the signature against the raw body, before redaction.
+        `not_configured` means the endpoint was not verifying signatures when the request arrived.
+      properties:
+        status: { type: string, enum: [verified, failed, not_configured] }
+        reason:
+          type: string
+          description: Present when status is failed. It does not include the secret or the signature.
+    HAR:
+      type: object
+      description: |
+        A HAR 1.2 document. Redacted values stay redacted. Relaybox records only
+        the total handling time, reported as `timings.wait`; other phases are -1.
+        The HTTP version is recorded as HTTP/1.1. Binary bodies are base64, with
+        `content.encoding` set to `base64` on responses and a comment on request bodies.
+      properties:
+        log:
+          type: object
+          properties:
+            version: { type: string, const: "1.2" }
+            creator:
+              type: object
+              properties:
+                name: { type: string }
+                version: { type: string }
+            entries:
+              type: array
+              items: { type: object }
+            comment: { type: string }
     Body:
       type: object
       description: |

@@ -19,6 +19,8 @@ This page covers working on Relaybox itself. For contribution guidelines, see [C
 | `internal/retention/` | Periodic cleanup. |
 | `internal/events/` | In-memory event broker for live updates. |
 | `internal/fixture/` | Fixture file format: parsing, validation, and export. |
+| `internal/har/` | HAR 1.2 export. |
+| `internal/verify/` | HMAC signature checks for captured requests. |
 | `internal/compare/` | Request comparison used by the compare page. |
 | `internal/mockresp/` | Mock response validation and rendering. |
 | `internal/auth/`, `internal/ratelimit/`, `internal/ids/`, `internal/validate/`, `internal/logging/`, `internal/version/` | Small supporting packages. |
@@ -147,7 +149,19 @@ The images in `docs/screenshots` were captured from a local build with sample da
 
 1. Update `CHANGELOG.md`: move the `Unreleased` entries under the new version and date.
 2. Make sure CI passes on `main`.
-3. Tag the release: `git tag -a v0.1.0 -m "v0.1.0"` and push the tag.
-4. Build binaries with `make build VERSION=v0.1.0` for each target platform (set `GOOS` and `GOARCH`), and the image with `make docker VERSION=v0.1.0`.
+3. Tag the release and push the tag: `git tag -a v0.1.0 -m "v0.1.0"` then `git push origin v0.1.0`.
+4. `.github/workflows/release.yml` runs the tests, then GoReleaser (`.goreleaser.yaml`) publishes archives, checksums, and SBOMs for Linux, macOS, and Windows on amd64 and arm64. It also builds and pushes `ghcr.io/abood-lmao/relaybox` for `linux/amd64` and `linux/arm64`.
+5. After the first release, open the package settings on GitHub and set the visibility of `relaybox` to public. GitHub creates new container packages as private, so `docker pull` needs a login until you do.
 
-There is no automated release workflow yet.
+The version printed by `relaybox version` comes from `-ldflags` into `internal/version`. GoReleaser sets `Version`, `Commit`, and `Date`. The workflow builds the dashboard before compiling, because the binary embeds it.
+
+To check the release config locally, without publishing:
+
+```sh
+go run github.com/goreleaser/goreleaser/v2@latest check
+go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean
+```
+
+The snapshot writes to `dist/` and needs [syft](https://github.com/anchore/syft) on your `PATH` for the SBOMs. Without it, add `--skip=sbom`.
+
+`make build VERSION=v0.1.0` and `make docker VERSION=v0.1.0` still build one binary or image on the machine you run them on.

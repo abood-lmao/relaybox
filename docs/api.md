@@ -55,9 +55,9 @@ The response includes `id`, `public_id`, and `url`, the address to give to the s
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/v1/endpoints` | List endpoints with request counts. |
-| `POST /api/v1/endpoints` | Create. Body: `name` (required, at most 80 characters, unique ignoring case), optional `enabled`, `mock_response`, `max_body_bytes`. |
-| `GET /api/v1/endpoints/{id}` | Get one. |
-| `PATCH /api/v1/endpoints/{id}` | Change any of `name`, `enabled`, `mock_response`, `max_body_bytes` (`null` uses the default). |
+| `POST /api/v1/endpoints` | Create. Body: `name` (required, at most 80 characters, unique ignoring case), optional `enabled`, `mock_response`, `max_body_bytes`, `signature`. |
+| `GET /api/v1/endpoints/{id}` | Get one. The signing secret is not included. |
+| `PATCH /api/v1/endpoints/{id}` | Change any of `name`, `enabled`, `mock_response`, `max_body_bytes` (`null` uses the default), `signature`. |
 | `DELETE /api/v1/endpoints/{id}` | Delete the endpoint and its requests. Returns `deleted_requests`. |
 | `POST /api/v1/endpoints/{id}/rotate-url` | Issue a new public identifier. The old URL stops working immediately. |
 | `POST /api/v1/mock-preview` | Show the response a mock configuration would produce, without saving it. Body: `mock_response`, optional `method`. |
@@ -75,6 +75,32 @@ A mock response:
 ```
 
 Limits: status 200 to 599, body up to 64 KiB, up to 32 headers, delay up to 10000 ms. Headers that Relaybox controls cannot be set, including `Set-Cookie`, `Content-Security-Policy`, `Strict-Transport-Security`, `Content-Length`, `Content-Type` (use `content_type`), and anything starting with `X-Relaybox-`. When `content_type` is JSON, the body must be valid JSON.
+
+### Signature verification
+
+`signature` on create or update:
+
+```json
+{
+  "enabled": true,
+  "preset": "github",
+  "secret": "whsec_example_secret",
+  "tolerance_seconds": 300
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `preset` | `stripe`, `github`, `shopify`, `slack`, or `hmac`. |
+| `secret` | Write-only. 8 to 1024 characters, no control characters. Omit it on update to keep the stored secret. An empty string clears it. Responses say `secret_set` instead of returning the value. |
+| `tolerance_seconds` | Stripe and Slack only. How far the timestamp may be from the time the request arrived, 0 to 86400. 0 skips the check. Default 300. |
+| `header`, `algorithm`, `encoding`, `prefix` | Generic HMAC only. Algorithm is `sha256`, `sha1`, or `sha512`. Encoding is `hex` or `base64`. `prefix` is optional, for example `sha256=`. |
+
+Presets use the header and encoding that service documents: Stripe `Stripe-Signature` (`t=`, `v1=` hex HMAC-SHA256 of `{timestamp}.{body}`), GitHub `X-Hub-Signature-256` (`sha256=` hex HMAC-SHA256 of the raw body), Shopify `X-Shopify-Hmac-Sha256` (base64 HMAC-SHA256 of the raw body), Slack `X-Slack-Signature` (`v0=` hex HMAC-SHA256 of `v0:{timestamp}:{body}`) with `X-Slack-Request-Timestamp`.
+
+The result is stored on the request as `verification.status` (`verified`, `failed`, or `not_configured`) and, when it failed, `verification.reason`. The list and the detail both include it. The reason does not include the secret or the signature. Filter the list with `verification=verified`, `failed`, or `not_configured`.
+
+Fixture imports and replays into an endpoint are checked the same way. A replay sends the stored body, so a signature that was computed over the original body will not match after redaction.
 
 ## Capture
 
@@ -105,6 +131,7 @@ curl -s 'http://127.0.0.1:8787/api/v1/requests?endpoint_id=3&method=POST&status=
 | `method` | One or more methods, comma-separated or repeated. |
 | `status` | Codes (`404`) or classes (`4xx`), comma-separated or repeated. |
 | `source` | `capture`, `replay`, or `import`. |
+| `verification` | `verified`, `failed`, or `not_configured`. |
 | `from`, `to` | RFC 3339 timestamps or `YYYY-MM-DD` dates. A date in `to` covers the whole day. |
 | `q` | Text searched in the path, query, headers, content type, and body. At most 200 characters. |
 | `sort` | `received_at` (default), `duration`, `size`, `status`, or `method`. |
@@ -113,7 +140,7 @@ curl -s 'http://127.0.0.1:8787/api/v1/requests?endpoint_id=3&method=POST&status=
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/v1/requests/{id}` | Full request: headers, query, body, the response that was sent, redactions, and replays made from it. |
+| `GET /api/v1/requests/{id}` | Full request: headers, query, body, the response that was sent, redactions, the signature result, and replays made from it. |
 | `GET /api/v1/requests/{id}/body?part=request\|response` | Download the raw body, served as an attachment with `Content-Security-Policy: sandbox`. |
 | `DELETE /api/v1/requests/{id}` | Delete one request. |
 | `DELETE /api/v1/requests?scope=...` | Bulk delete. `scope` is required: `all`, `endpoint` (with `endpoint_id`), or `ids` (with `ids=1,2,3`, at most 1000). Filters do not apply here, so the scope is always explicit. |
@@ -176,13 +203,13 @@ A fixture is a JSON file with captured requests that can be imported into any en
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/v1/fixtures/export` | Body: `endpoint_id` or `request_ids`, optional `limit` (at most 1000) and `include_bodies`. Returns the file as an attachment. |
-| `GET /api/v1/requests/{id}/export` | Export one request. `?include_body=false` leaves the body out. |
+| `POST /api/v1/fixtures/export` | Body: `endpoint_id` or `request_ids`, optional `limit` (at most 1000), `include_bodies`, and `format` (`fixture` or `har`, default `fixture`). Returns the file as an attachment. |
+| `GET /api/v1/requests/{id}/export` | Export one request. `?include_body=false` leaves the body out. `?format=har` writes HAR 1.2 instead of a fixture. |
 | `POST /api/v1/fixtures/import?endpoint_id=N` | Import a fixture file (the request body) into an endpoint. Returns `imported` and `request_ids`. |
 
 Exports apply the current redaction rules again and leave out endpoint URLs, internal IDs, and sender addresses. Imports are validated strictly (unknown fields, methods, header syntax, body encoding, sizes) and stored as requests with `source` set to `import`. Nothing in a fixture is executed or sent anywhere, and the endpoint's current redaction rules and body limit apply. Imported requests get the time of import; `received_at` and `endpoint` in the file are informational.
 
-The same export is available offline with `relaybox export`.
+The same export is available offline with `relaybox export`. `relaybox export --format har` writes HAR 1.2. HAR files keep redacted values redacted, include the capture URL, and are not imported. Relaybox records the total handling time as `timings.wait` and sets the other timing phases to `-1`. The HTTP version is written as `HTTP/1.1`. Binary bodies are base64.
 
 ## Settings and maintenance
 

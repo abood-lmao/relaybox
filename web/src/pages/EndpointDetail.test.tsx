@@ -165,7 +165,73 @@ describe("Endpoint detail page", () => {
       endpoint_id: 2,
       limit: 100,
       include_bodies: true,
+      format: "fixture",
     });
+  });
+
+  it("downloads a HAR export for the endpoint", async () => {
+    const epWithRequests = { ...ep, request_count: 3 };
+    const { calls } = mockApi({
+      "GET /api/v1/endpoints/2": { body: epWithRequests },
+      "POST /api/v1/fixtures/export": {
+        body: { log: { version: "1.2", entries: [] } },
+        headers: { "Content-Disposition": 'attachment; filename="relaybox.har"' },
+      },
+    });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:har", revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderApp("/endpoints/2");
+
+    await user.click(await screen.findByRole("button", { name: "Export HAR" }));
+
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/v1/fixtures/export")).toBe(true));
+    expect(calls.find((c) => c.path === "/api/v1/fixtures/export")?.body).toEqual({
+      endpoint_id: 2,
+      limit: 100,
+      include_bodies: true,
+      format: "har",
+    });
+  });
+
+  it("saves a signing secret and does not show it back", async () => {
+    const secret = "endpoint-signing-secret";
+    let current = ep;
+    const { calls } = mockApi({
+      "GET /api/v1/endpoints/2": () => ({ body: current }),
+      "PATCH /api/v1/endpoints/2": () => {
+        current = {
+          ...current,
+          signature: {
+            ...current.signature,
+            enabled: true,
+            preset: "github",
+            secret_set: true,
+            header: "X-Hub-Signature-256",
+            algorithm: "sha256",
+            encoding: "hex",
+            prefix: "sha256=",
+          },
+        };
+        return { body: current };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/endpoints/2");
+
+    await user.click(await screen.findByRole("switch", { name: "Verify signatures" }));
+    await user.selectOptions(screen.getByLabelText("Scheme"), "github");
+    await user.type(screen.getByLabelText("Signing secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save signature settings" }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const sent = calls.find((c) => c.method === "PATCH")!.body as {
+      signature: { secret?: string; preset?: string; enabled?: boolean };
+    };
+    expect(sent.signature).toMatchObject({ enabled: true, preset: "github", secret });
+    expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
+    expect(await screen.findByText(/A secret is stored/)).toBeInTheDocument();
+    expect(screen.getByText("Signature settings saved. The secret is not shown again.")).toBeInTheDocument();
   });
 
   it("asks before deleting the endpoint", async () => {

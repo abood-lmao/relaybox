@@ -18,6 +18,7 @@ import (
 	"github.com/abood-lmao/relaybox/internal/mockresp"
 	"github.com/abood-lmao/relaybox/internal/redact"
 	"github.com/abood-lmao/relaybox/internal/storage"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 // EndpointView is the API representation of an endpoint.
@@ -32,8 +33,37 @@ type EndpointView struct {
 	EffectiveMaxBodyBytes int64           `json:"effective_max_body_bytes"`
 	RequestCount          int64           `json:"request_count"`
 	LastRequestAt         *time.Time      `json:"last_request_at"`
+	Signature             SignatureView   `json:"signature"`
 	CreatedAt             time.Time       `json:"created_at"`
 	UpdatedAt             time.Time       `json:"updated_at"`
+}
+
+// SignatureView is an endpoint's verification settings. The secret itself is
+// never included; secret_set says whether one is stored.
+type SignatureView struct {
+	Enabled          bool   `json:"enabled"`
+	Preset           string `json:"preset"`
+	SecretSet        bool   `json:"secret_set"`
+	Header           string `json:"header"`
+	Algorithm        string `json:"algorithm"`
+	Encoding         string `json:"encoding"`
+	Prefix           string `json:"prefix"`
+	ToleranceSeconds int    `json:"tolerance_seconds"`
+}
+
+func signatureView(c verify.Config) SignatureView {
+	eff := c.Effective()
+	return SignatureView{
+		Enabled: c.Enabled, Preset: c.Preset, SecretSet: c.Secret != "",
+		Header: eff.Header, Algorithm: eff.Algorithm, Encoding: eff.Encoding, Prefix: eff.Prefix,
+		ToleranceSeconds: c.ToleranceSeconds,
+	}
+}
+
+// VerificationView is the result of checking one captured request.
+type VerificationView struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 }
 
 func (a *API) endpointView(e storage.Endpoint) EndpointView {
@@ -51,6 +81,7 @@ func (a *API) endpointView(e storage.Endpoint) EndpointView {
 		PublicID:     e.PublicID,
 		MockResponse: mock, MaxBodyBytes: e.MaxBodyBytes, EffectiveMaxBodyBytes: effective,
 		RequestCount: e.RequestCount, LastRequestAt: e.LastRequestAt,
+		Signature: signatureView(e.Signature),
 		CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
 }
@@ -67,20 +98,21 @@ type EndpointRef struct {
 
 // RequestSummaryView is a row in the request list.
 type RequestSummaryView struct {
-	ID            int64       `json:"id"`
-	Endpoint      EndpointRef `json:"endpoint"`
-	Source        string      `json:"source"`
-	ReplayOf      *int64      `json:"replay_of"`
-	Method        string      `json:"method"`
-	Path          string      `json:"path"`
-	QueryString   string      `json:"query_string"`
-	Status        int         `json:"status"`
-	DurationMS    float64     `json:"duration_ms"`
-	BodySize      int64       `json:"body_size"`
-	BodyTruncated bool        `json:"body_truncated"`
-	ContentType   string      `json:"content_type"`
-	ReceivedAt    time.Time   `json:"received_at"`
-	Redacted      bool        `json:"redacted"`
+	ID            int64            `json:"id"`
+	Endpoint      EndpointRef      `json:"endpoint"`
+	Source        string           `json:"source"`
+	ReplayOf      *int64           `json:"replay_of"`
+	Method        string           `json:"method"`
+	Path          string           `json:"path"`
+	QueryString   string           `json:"query_string"`
+	Status        int              `json:"status"`
+	DurationMS    float64          `json:"duration_ms"`
+	BodySize      int64            `json:"body_size"`
+	BodyTruncated bool             `json:"body_truncated"`
+	ContentType   string           `json:"content_type"`
+	ReceivedAt    time.Time        `json:"received_at"`
+	Redacted      bool             `json:"redacted"`
+	Verification  VerificationView `json:"verification"`
 }
 
 func summaryView(s storage.RequestSummary) RequestSummaryView {
@@ -89,7 +121,15 @@ func summaryView(s storage.RequestSummary) RequestSummaryView {
 		Method: s.Method, Path: s.Path, QueryString: s.RawQuery, Status: s.ResponseStatus,
 		DurationMS: durationMS(s.Duration), BodySize: s.BodySize, BodyTruncated: s.BodyTruncated,
 		ContentType: s.ContentType, ReceivedAt: s.ReceivedAt, Redacted: s.Redacted,
+		Verification: VerificationView{Status: verificationStatus(s.VerificationStatus), Reason: s.VerificationReason},
 	}
+}
+
+func verificationStatus(status string) string {
+	if status == "" {
+		return verify.StatusNotConfigured
+	}
+	return status
 }
 
 func durationMS(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
@@ -131,6 +171,7 @@ func (a *API) detailView(req storage.CapturedRequest, children []storage.ReplayC
 		Method: req.Method, Path: req.Path, QueryString: req.RawQuery, Status: req.ResponseStatus,
 		DurationMS: durationMS(req.Duration), BodySize: req.BodySize, BodyTruncated: req.BodyTruncated,
 		ContentType: req.ContentType, ReceivedAt: req.ReceivedAt, Redacted: len(req.Redactions) > 0,
+		Verification: VerificationView{Status: verificationStatus(req.Verification.Status), Reason: req.Verification.Reason},
 	}
 	u := a.hookURL(req.EndpointPublicID)
 	if req.Path != "/" {

@@ -13,6 +13,7 @@ import (
 	"github.com/abood-lmao/relaybox/internal/compare"
 	"github.com/abood-lmao/relaybox/internal/mockresp"
 	"github.com/abood-lmao/relaybox/internal/storage"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 const (
@@ -79,6 +80,14 @@ func parseRequestFilter(q url.Values) (storage.RequestFilter, error) {
 			return f, badRequest("invalid_filter", "Source must be capture, import, or replay.")
 		}
 		f.Sources = append(f.Sources, s)
+	}
+	for _, s := range splitList(q["verification"]) {
+		switch s {
+		case verify.StatusVerified, verify.StatusFailed, verify.StatusNotConfigured:
+			f.Verification = append(f.Verification, s)
+		default:
+			return f, badRequest("invalid_filter", "verification must be verified, failed, or not_configured.")
+		}
 	}
 	var err error
 	if f.From, err = parseTime(q.Get("from"), false); err != nil {

@@ -31,7 +31,8 @@ const sections = [
   ["redaction", "Redaction"],
   ["replay", "Replay"],
   ["compare", "Compare"],
-  ["fixtures", "Fixtures"],
+  ["signatures", "Signature verification"],
+  ["fixtures", "Fixtures and HAR"],
   ["search", "Search and filters"],
   ["shortcuts", "Keyboard shortcuts"],
   ["api", "REST API"],
@@ -274,11 +275,26 @@ export function DocsPage() {
             </p>
           </Section>
 
-          <Section id="fixtures" title="Fixtures">
+          <Section id="signatures" title="Signature verification">
+            <p>
+              An endpoint can check an HMAC signature on the raw body before the request is redacted or
+              stored. Choose Stripe, GitHub, Shopify, Slack, or a generic HMAC. The signing secret is saved
+              with the endpoint and is not shown again. Each request is marked verified, failed (with a
+              reason), or not checked.
+            </p>
+            <p>
+              Stripe and Slack also reject timestamps outside the tolerance, 300 seconds by default. A
+              tolerance of 0 skips that check. The signature is compared in constant time. If the body was
+              truncated, the check fails because the signed bytes are incomplete.
+            </p>
+          </Section>
+
+          <Section id="fixtures" title="Fixtures and HAR">
             <p>
               A fixture is a JSON file containing captured requests. Export one from an endpoint, from
               selected requests, or from a single request. Import a fixture into any endpoint to load the
-              requests back as imported requests.
+              requests back as imported requests. The same places can export HAR 1.2 instead. HAR files are
+              for other tools; they are not imported.
             </p>
             <ul>
               <li>
@@ -300,9 +316,9 @@ export function DocsPage() {
           <Section id="search" title="Search and filters">
             <p>
               The search box matches text in the path, query string, headers, content type, and body, ignoring
-              case for ASCII letters. Combine it with the endpoint, method, status, source, and date filters
-              on the Requests page. Filters live in the page address, so you can bookmark or share a filtered
-              view.
+              case for ASCII letters. Combine it with the endpoint, method, status, source, signature, and
+              date filters on the Requests page. Filters live in the page address, so you can bookmark or
+              share a filtered view.
             </p>
           </Section>
 
@@ -394,6 +410,10 @@ export function DocsPage() {
               </li>
               <li>
                 The dashboard sends a strict Content Security Policy, and captured content is never executed.
+              </li>
+              <li>
+                Signing secrets are stored in the database and are never returned by the API. Treat the
+                database file like any other file that holds secrets.
               </li>
             </ul>
           </Section>

@@ -1,0 +1,77 @@
+# Builds release archives. The dashboard is compiled first so the binary
+# embeds it. Tag v* on GitHub to run .github/workflows/release.yml.
+version: 2
+
+project_name: relaybox
+
+before:
+  hooks:
+    - npm ci --prefix web --no-audit --no-fund
+    - npm run build --prefix web
+
+builds:
+  - id: relaybox
+    main: ./cmd/relaybox
+    binary: relaybox
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/abood-lmao/relaybox/internal/version.Version=v{{ .Version }}
+      - -X github.com/abood-lmao/relaybox/internal/version.Commit={{ printf "%.12s" .FullCommit }}
+      - -X github.com/abood-lmao/relaybox/internal/version.Date={{ .Date }}
+
+archives:
+  - id: archive
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - id: sbom
+    artifacts: archive
+
+changelog:
+  sort: asc
+  use: git
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - Merge pull request
+      - "^Bump "
+  groups:
+    - title: Added
+      regexp: "^Add "
+      order: 0
+    - title: Changed
+      regexp: "^(Update|Change|Refresh|Move) "
+      order: 1
+    - title: Fixed
+      regexp: "^Fix "
+      order: 2
+    - title: Other
+      order: 999
+
+release:
+  github:
+    owner: abood-lmao
+    name: relaybox
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"

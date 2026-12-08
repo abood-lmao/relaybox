@@ -390,7 +390,7 @@ func TestDataSurvivesReopen(t *testing.T) {
 		t.Fatalf("settings lost: %v", settings)
 	}
 	v, err := db2.SchemaVersion(ctx)
-	if err != nil || v != 1 {
+	if err != nil || v != 2 {
 		t.Fatalf("schema version = %d, %v", v, err)
 	}
 }

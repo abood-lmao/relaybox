@@ -76,6 +76,18 @@ Configured headers and fields are replaced with `[REDACTED]` before a request is
 
 Redaction is a safety net, not a guarantee. A secret in an unexpected place, such as free text in a body, is not detected. Review data before sharing exports or screenshots. The default lists are in [configuration.md](configuration.md#default-redaction-lists).
 
+## Signature verification
+
+An endpoint can optionally check an HMAC signature (Stripe, GitHub, Shopify, Slack, or a generic HMAC) before the request is stored.
+
+- The check uses the raw body and the signature headers as they arrived, before redaction. A truncated body cannot be checked, and is recorded as failed.
+- Digests are compared in constant time. Failure reasons name the problem (missing header, malformed header, timestamp outside the tolerance, digest does not match) and do not include the secret or the signature bytes.
+- The signing secret is stored in the SQLite database in the clear, in the `endpoints.signature_secret` column. Relaybox does not encrypt the database. Protect the file the same way as the rest of the captured data, and use disk encryption on machines that hold it.
+- The API and the dashboard never return the secret. A response says only whether one is set (`secret_set`). Updating an endpoint without a `secret` field keeps the stored value.
+- If the secret appears in a captured request (header, query, or body), it is replaced with `[REDACTED]` before storage, the same way the dashboard token is. That replacement happens after the signature check, so a body that contains the secret can still verify.
+- Verification does not change the response sent to the webhook sender. A failed check is recorded for you to see; the endpoint still answers with its mock response.
+- Fixture imports and replays into an endpoint are checked against that endpoint's settings. A replay uses the stored body, which may already be redacted, so it will not match a signature over the original body.
+
 ## Replay and SSRF
 
 Replay never happens automatically. A user picks a request, reviews what will be sent, and confirms. The API requires `"confirmed": true` for URL replays.
@@ -103,7 +115,7 @@ Hop-by-hop and framing headers (`Host`, `Content-Length`, `Transfer-Encoding`, `
 - Retention (7 days and 10,000 requests by default) limits how much accumulates. Deleting an endpoint deletes its requests and replay history.
 - Bulk deletion always requires an explicit scope (`all`, one endpoint, or a list of IDs). Filters never widen or narrow a delete.
 - Relaybox does not encrypt the database. Protect the file like any other local data, and use disk encryption on machines that hold sensitive payloads.
-- Logs contain no bodies, header values, or query strings.
+- Logs contain no bodies, header values, query strings, or signing secrets. A capture log line records only the verification status (`verified`, `failed`, or `not_configured`).
 - Relaybox sends no telemetry and makes no outbound connections except the replays you send.
 
 ## Input limits
@@ -126,5 +138,6 @@ All database queries are parameterized. Sorting and filtering use fixed allowlis
 - Keep the default local mode unless you need remote access, and use a long random token and TLS when you do.
 - Treat endpoint URLs as secrets and rotate leaked ones.
 - Review the redaction lists for the services you test, and add their secret-bearing headers and fields.
+- Signing secrets live in the database. Do not share the database file, fixture exports, or HAR exports without reviewing them. HAR and fixture exports keep redacted values redacted and do not include the signing secret.
 - Do not point production webhooks at a Relaybox instance unless you are prepared to store their payloads.
 - Keep Relaybox updated.

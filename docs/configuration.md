@@ -72,7 +72,7 @@ Other commands:
 | Command | Purpose | Flags |
 | --- | --- | --- |
 | `relaybox cleanup` | Apply the retention policy now. A running server does this every 10 minutes. | `--dry-run`, `--database PATH` |
-| `relaybox export` | Write recent requests to a fixture file. | `--endpoint NAME\|ID`, `--limit N` (default 100, at most 1000), `--out FILE`, `--no-bodies`, `--database PATH` |
+| `relaybox export` | Write recent requests to a fixture file or a HAR 1.2 file. Current redaction rules are applied again. | `--endpoint NAME\|ID`, `--limit N` (default 100, at most 1000), `--out FILE`, `--format fixture\|har` (default `fixture`), `--no-bodies`, `--database PATH` |
 | `relaybox doctor` | Check the configuration, the database, the dashboard files, and the port, and summarize the security settings. | `--host`, `--port`, `--database` |
 | `relaybox version` | Print the version, commit, build date, and Go version. | |
 | `relaybox help [command]` | Show help. | |

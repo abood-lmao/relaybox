@@ -16,7 +16,7 @@ import { Badge, CopyButton, Panel } from "../components/ui/misc";
 import { ApiError, api, errorMessage } from "../lib/api";
 import { formatBytes, formatDateTime, formatNumber, plural } from "../lib/format";
 import { useEndpoint, useMeta, useRequests } from "../lib/queries";
-import type { Endpoint, Meta } from "../types/api";
+import type { Endpoint, Meta, SignatureInput, SignaturePreset } from "../types/api";
 
 export function EndpointDetailPage() {
   const params = useParams();
@@ -43,7 +43,7 @@ export function EndpointDetailPage() {
     );
   }
   if (meta.isError) return <ErrorState error={meta.error} onRetry={() => meta.refetch()} />;
-  return <EndpointView endpoint={endpoint.data} meta={meta.data} />;
+  return <EndpointView key={endpoint.data.id} endpoint={endpoint.data} meta={meta.data} />;
 }
 
 function EndpointView({ endpoint: ep, meta }: { endpoint: Endpoint; meta: Meta }) {
@@ -151,6 +151,7 @@ function EndpointView({ endpoint: ep, meta }: { endpoint: Endpoint; meta: Meta }
         </div>
         <div className="min-w-0 space-y-4">
           <BodyLimitPanel endpoint={ep} meta={meta} />
+          <SignaturePanel endpoint={ep} />
           <FixturesPanel endpoint={ep} />
           <DangerPanel endpoint={ep} />
         </div>
@@ -352,6 +353,215 @@ function BodyLimitPanel({ endpoint: ep, meta }: { endpoint: Endpoint; meta: Meta
   );
 }
 
+const PRESETS: { value: Exclude<SignaturePreset, "">; label: string; detail: string }[] = [
+  {
+    value: "stripe",
+    label: "Stripe",
+    detail: "Stripe-Signature. HMAC-SHA256 of the timestamp, a dot, and the raw body.",
+  },
+  {
+    value: "github",
+    label: "GitHub",
+    detail: "X-Hub-Signature-256, with a sha256= prefix on the hex HMAC-SHA256 of the raw body.",
+  },
+  {
+    value: "shopify",
+    label: "Shopify",
+    detail: "X-Shopify-Hmac-Sha256, the base64 HMAC-SHA256 of the raw body.",
+  },
+  {
+    value: "slack",
+    label: "Slack",
+    detail: "X-Slack-Signature (v0=) over v0, the timestamp, and the raw body.",
+  },
+  {
+    value: "hmac",
+    label: "Generic HMAC",
+    detail: "HMAC of the raw body. Choose the header, algorithm, encoding, and an optional prefix.",
+  },
+];
+
+function SignaturePanel({ endpoint: ep }: { endpoint: Endpoint }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const sig = ep.signature;
+  const [enabled, setEnabled] = useState(sig.enabled);
+  const [preset, setPreset] = useState<Exclude<SignaturePreset, ""> | "">(sig.preset);
+  const [secret, setSecret] = useState("");
+  const [header, setHeader] = useState(sig.header);
+  const [algorithm, setAlgorithm] = useState(sig.algorithm || "sha256");
+  const [encoding, setEncoding] = useState(sig.encoding || "hex");
+  const [prefix, setPrefix] = useState(sig.prefix);
+  const [tolerance, setTolerance] = useState(String(sig.tolerance_seconds));
+  const [error, setError] = useState<string | undefined>();
+
+  const save = useMutation({
+    mutationFn: (input: SignatureInput) => api.updateEndpoint(ep.id, { signature: input }),
+    onSuccess: (updated) => {
+      qc.setQueryData(["endpoints", ep.id], updated);
+      void qc.invalidateQueries({ queryKey: ["endpoints"] });
+      setSecret("");
+      setError(undefined);
+      toast.success("Signature settings saved. The secret is not shown again.");
+    },
+    onError: (err) => {
+      const fields = err instanceof ApiError ? err.fields : {};
+      setError(
+        fields["signature.secret"] ??
+          fields["signature.preset"] ??
+          fields["signature.header"] ??
+          fields["signature.algorithm"] ??
+          fields["signature.encoding"] ??
+          fields["signature.prefix"] ??
+          fields["signature.tolerance_seconds"] ??
+          errorMessage(err),
+      );
+    },
+  });
+
+  const chosen = PRESETS.find((p) => p.value === preset);
+  const timed = preset === "stripe" || preset === "slack";
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (enabled && !preset) {
+      setError("Choose a signature scheme.");
+      return;
+    }
+    if (enabled && !sig.secret_set && secret.trim() === "") {
+      setError("Enter the signing secret.");
+      return;
+    }
+    const input: SignatureInput = {
+      enabled,
+      tolerance_seconds: Number(tolerance) || 0,
+    };
+    if (preset) input.preset = preset;
+    if (secret !== "") input.secret = secret;
+    if (preset === "hmac") {
+      input.header = header.trim();
+      input.algorithm = algorithm;
+      input.encoding = encoding;
+      input.prefix = prefix;
+    }
+    setError(undefined);
+    save.mutate(input);
+  };
+
+  return (
+    <Panel
+      title="Signature verification"
+      description="Check an HMAC signature on the raw body before anything is stored."
+      bodyClassName="space-y-3 p-4"
+    >
+      <form onSubmit={onSubmit} className="space-y-3">
+        <Switch checked={enabled} onChange={setEnabled} label="Verify signatures" showLabel />
+        <Field label="Scheme">
+          {(p) => (
+            <Select
+              {...p}
+              value={preset}
+              onChange={(e) => setPreset(e.target.value as Exclude<SignaturePreset, ""> | "")}
+            >
+              <option value="" disabled={sig.preset !== ""}>
+                Choose a scheme
+              </option>
+              {PRESETS.map((pset) => (
+                <option key={pset.value} value={pset.value}>
+                  {pset.label}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        {chosen && <p className="text-xs text-muted">{chosen.detail}</p>}
+        {preset === "hmac" && (
+          <div className="space-y-3">
+            <Field label="Header">
+              {(p) => (
+                <Input
+                  {...p}
+                  value={header}
+                  onChange={(e) => setHeader(e.target.value)}
+                  className="font-mono"
+                />
+              )}
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Algorithm">
+                {(p) => (
+                  <Select {...p} value={algorithm} onChange={(e) => setAlgorithm(e.target.value)}>
+                    <option value="sha256">SHA-256</option>
+                    <option value="sha1">SHA-1</option>
+                    <option value="sha512">SHA-512</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="Encoding">
+                {(p) => (
+                  <Select {...p} value={encoding} onChange={(e) => setEncoding(e.target.value)}>
+                    <option value="hex">Hex</option>
+                    <option value="base64">Base64</option>
+                  </Select>
+                )}
+              </Field>
+            </div>
+            <Field label="Prefix" hint="Optional, for example sha256=">
+              {(p) => (
+                <Input
+                  {...p}
+                  value={prefix}
+                  onChange={(e) => setPrefix(e.target.value)}
+                  className="font-mono"
+                />
+              )}
+            </Field>
+          </div>
+        )}
+        {timed && (
+          <Field
+            label="Timestamp tolerance (seconds)"
+            hint="0 skips the timestamp check. The default is 300."
+          >
+            {(p) => (
+              <Input
+                {...p}
+                inputMode="numeric"
+                value={tolerance}
+                onChange={(e) => setTolerance(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                className="w-28 font-mono"
+              />
+            )}
+          </Field>
+        )}
+        <Field
+          label="Signing secret"
+          error={error}
+          hint={
+            sig.secret_set
+              ? "A secret is stored. Leave this blank to keep it. It is not shown again."
+              : "Stored in the database on this machine. It is not shown again after you save."
+          }
+        >
+          {(p) => (
+            <Input
+              {...p}
+              type="password"
+              autoComplete="off"
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+              placeholder={sig.secret_set ? "Leave blank to keep the current secret" : ""}
+            />
+          )}
+        </Field>
+        <Button type="submit" size="sm" loading={save.isPending}>
+          Save signature settings
+        </Button>
+      </form>
+    </Panel>
+  );
+}
+
 function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -361,8 +571,13 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
   const [importErrors, setImportErrors] = useState<string[] | null>(null);
 
   const exportMutation = useMutation({
-    mutationFn: () =>
-      api.exportFixture({ endpoint_id: ep.id, limit: Number(limit) || 100, include_bodies: includeBodies }),
+    mutationFn: (format: "fixture" | "har") =>
+      api.exportFixture({
+        endpoint_id: ep.id,
+        limit: Number(limit) || 100,
+        include_bodies: includeBodies,
+        format,
+      }),
     onError: (err) => toast.error(errorMessage(err)),
   });
   const importMutation = useMutation({
@@ -383,7 +598,7 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
   return (
     <Panel
       title="Fixtures"
-      description="Save requests to a JSON file, or load them back."
+      description="Save requests to a JSON fixture or a HAR file, or load a fixture back."
       bodyClassName="space-y-5 p-4"
     >
       <div className="space-y-2">
@@ -402,15 +617,26 @@ function FixturesPanel({ endpoint: ep }: { endpoint: Endpoint }) {
           <Checkbox checked={includeBodies} onChange={(e) => setIncludeBodies(e.target.checked)} />
           Include bodies
         </label>
-        <Button
-          size="sm"
-          icon={<Download className="size-3.5" aria-hidden />}
-          loading={exportMutation.isPending}
-          disabled={ep.request_count === 0}
-          onClick={() => exportMutation.mutate()}
-        >
-          Export fixture
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportMutation.isPending && exportMutation.variables === "fixture"}
+            disabled={ep.request_count === 0}
+            onClick={() => exportMutation.mutate("fixture")}
+          >
+            Export fixture
+          </Button>
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportMutation.isPending && exportMutation.variables === "har"}
+            disabled={ep.request_count === 0}
+            onClick={() => exportMutation.mutate("har")}
+          >
+            Export HAR
+          </Button>
+        </div>
       </div>
       <div className="space-y-2 border-t border-line pt-4">
         <h3 className="text-xs font-medium">Import</h3>

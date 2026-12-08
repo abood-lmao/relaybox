@@ -4,7 +4,14 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { BodyView } from "../components/BodyView";
 import { PairsTable } from "../components/HeadersTable";
-import { MethodTag, SourceTag, StatusCode, StatusDot, WithRedactions } from "../components/http";
+import {
+  MethodTag,
+  SourceTag,
+  StatusCode,
+  StatusDot,
+  VerificationBadge,
+  WithRedactions,
+} from "../components/http";
 import { PageHeader } from "../components/layout/PageHeader";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useToast } from "../components/toast";
@@ -28,7 +35,7 @@ import {
   plural,
 } from "../lib/format";
 import { useRequest } from "../lib/queries";
-import type { RequestDetail } from "../types/api";
+import type { RequestDetail, Verification } from "../types/api";
 
 type Tab = "overview" | "headers" | "query" | "body" | "response" | "metadata";
 const TABS: Tab[] = ["overview", "headers", "query", "body", "response", "metadata"];
@@ -101,6 +108,7 @@ function RequestView({ req }: { req: RequestDetail }) {
             <span>{formatDuration(req.duration_ms)}</span>
             <span>{formatBytes(req.body_size)}</span>
             <SourceTag source={req.source} />
+            <VerificationBadge verification={req.verification} />
             {req.replay_of && (
               <Link to={`/requests/${req.replay_of}`} className="hover:text-fg hover:underline">
                 Replay of #{req.replay_of}
@@ -211,7 +219,11 @@ function Actions({ req }: { req: RequestDetail }) {
       </Button>
       <a href={api.requestExportURL(req.id)} download className={buttonClass()}>
         <Download className="size-3.5" aria-hidden />
-        Export
+        Fixture
+      </a>
+      <a href={api.requestExportURL(req.id, true, "har")} download className={buttonClass()}>
+        <Download className="size-3.5" aria-hidden />
+        HAR
       </a>
       <Button
         variant="ghost"
@@ -253,6 +265,7 @@ function OverviewTab({ req, onTab }: { req: RequestDetail; onTab: (t: Tab) => vo
               ["Received", formatDateTime(req.received_at)],
               ["Response", <StatusCode key="st" status={req.status} withText />],
               ["Handled in", formatDuration(req.duration_ms)],
+              ["Signature", <SignatureFact key="sig" verification={req.verification} />],
               [
                 "Content type",
                 contentType ? (
@@ -359,6 +372,19 @@ function ResponseTab({ req }: { req: RequestDetail }) {
   );
 }
 
+function SignatureFact({ verification }: { verification: Verification }) {
+  if (verification.status === "verified") return <VerificationBadge verification={verification} />;
+  if (verification.status === "not_configured") {
+    return <span className="text-faint">Not checked. This endpoint had no signature settings.</span>;
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <VerificationBadge verification={verification} />
+      <span>{verification.reason}</span>
+    </span>
+  );
+}
+
 function MetadataTab({ req }: { req: RequestDetail }) {
   return (
     <Panel bodyClassName="p-4">
@@ -427,6 +453,7 @@ function MetadataTab({ req }: { req: RequestDetail }) {
             `${req.body.stored_bytes.toLocaleString()} bytes${req.body_truncated ? ", truncated" : ""}`,
           ],
           ["Handled in", formatDuration(req.duration_ms)],
+          ["Signature", <SignatureFact key="sig" verification={req.verification} />],
           [
             "Redactions",
             req.redactions.length === 0 ? (

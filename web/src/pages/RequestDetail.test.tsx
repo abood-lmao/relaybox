@@ -159,4 +159,25 @@ describe("Request detail page", () => {
     expect(await screen.findByText("Request not found")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to requests" })).toBeInTheDocument();
   });
+
+  it("shows a failed signature and a HAR export link", async () => {
+    mockApi({
+      "GET /api/v1/requests/11": {
+        body: detail({
+          id: 11,
+          verification: { status: "failed", reason: "signature does not match" },
+        }),
+      },
+    });
+    renderApp("/requests/11");
+    expect(await screen.findByText("signature does not match")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "HAR" })).toHaveAttribute(
+      "href",
+      "/api/v1/requests/11/export?format=har",
+    );
+    expect(screen.getByRole("link", { name: "Fixture" })).toHaveAttribute(
+      "href",
+      "/api/v1/requests/11/export",
+    );
+  });
 });

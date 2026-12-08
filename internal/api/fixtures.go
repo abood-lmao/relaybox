@@ -11,6 +11,7 @@ import (
 
 	"github.com/abood-lmao/relaybox/internal/capture"
 	"github.com/abood-lmao/relaybox/internal/fixture"
+	"github.com/abood-lmao/relaybox/internal/har"
 	"github.com/abood-lmao/relaybox/internal/storage"
 	"github.com/abood-lmao/relaybox/internal/version"
 )
@@ -37,7 +38,12 @@ func (a *API) exportRequest(w http.ResponseWriter, r *http.Request) error {
 	if len(reqs) == 0 {
 		return notFound("Request")
 	}
-	return a.writeFixture(w, reqs, includeBody, fmt.Sprintf("relaybox-request-%d.json", id))
+	format, err := exportFormat(r.URL.Query().Get("format"))
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("relaybox-request-%d.%s", id, formatExt(format))
+	return a.writeExport(w, reqs, includeBody, format, name)
 }
 
 type exportInput struct {
@@ -45,6 +51,7 @@ type exportInput struct {
 	EndpointID    int64   `json:"endpoint_id"`
 	Limit         int     `json:"limit"`
 	IncludeBodies *bool   `json:"include_bodies"`
+	Format        string  `json:"format"`
 }
 
 func (a *API) exportFixture(w http.ResponseWriter, r *http.Request) error {
@@ -53,6 +60,10 @@ func (a *API) exportFixture(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	includeBodies := in.IncludeBodies == nil || *in.IncludeBodies
+	format, err := exportFormat(in.Format)
+	if err != nil {
+		return err
+	}
 	var ids []int64
 	switch {
 	case len(in.RequestIDs) > 0:
@@ -87,8 +98,33 @@ func (a *API) exportFixture(w http.ResponseWriter, r *http.Request) error {
 	if len(reqs) == 0 {
 		return notFound("Requests")
 	}
-	name := fmt.Sprintf("relaybox-fixture-%s.json", a.now().UTC().Format("20060102-150405"))
-	return a.writeFixture(w, reqs, includeBodies, name)
+	name := fmt.Sprintf("relaybox-%s-%s.%s", format, a.now().UTC().Format("20060102-150405"), formatExt(format))
+	return a.writeExport(w, reqs, includeBodies, format, name)
+}
+
+func exportFormat(v string) (string, error) {
+	switch v {
+	case "", "fixture":
+		return "fixture", nil
+	case "har":
+		return "har", nil
+	default:
+		return "", badRequest("invalid_parameter", "format must be fixture or har.")
+	}
+}
+
+func formatExt(format string) string {
+	if format == "har" {
+		return "har"
+	}
+	return "json"
+}
+
+func (a *API) writeExport(w http.ResponseWriter, reqs []storage.CapturedRequest, includeBodies bool, format, filename string) error {
+	if format == "har" {
+		return a.writeHAR(w, reqs, includeBodies, filename)
+	}
+	return a.writeFixture(w, reqs, includeBodies, filename)
 }
 
 func (a *API) writeFixture(w http.ResponseWriter, reqs []storage.CapturedRequest, includeBodies bool, filename string) error {
@@ -98,6 +134,24 @@ func (a *API) writeFixture(w http.ResponseWriter, reqs []storage.CapturedRequest
 		Now:           a.now(),
 	})
 	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(data, '\n'))
+	return nil
+}
+
+func (a *API) writeHAR(w http.ResponseWriter, reqs []storage.CapturedRequest, includeBodies bool, filename string) error {
+	doc := har.Build(reqs, a.settings.Current().Policy, har.BuildOptions{
+		IncludeBodies: includeBodies,
+		Version:       version.Version,
+		PublicBaseURL: a.cfg.PublicBaseURL,
+	})
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}

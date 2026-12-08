@@ -23,6 +23,7 @@ import (
 	"github.com/abood-lmao/relaybox/internal/redact"
 	"github.com/abood-lmao/relaybox/internal/settings"
 	"github.com/abood-lmao/relaybox/internal/storage"
+	"github.com/abood-lmao/relaybox/internal/verify"
 )
 
 // PathPrefix is where endpoints are mounted.
@@ -202,7 +203,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.stored(req)
 	s.log.Info("request captured", "endpoint_id", ep.ID, "request_id", req.ID, "method", req.Method,
-		"status", resp.Status, "bytes", req.BodySize, "truncated", req.BodyTruncated)
+		"status", resp.Status, "bytes", req.BodySize, "truncated", req.BodyTruncated,
+		"verification", req.Verification.Status)
 
 	if delay > 0 {
 		t := time.NewTimer(delay)
@@ -295,18 +297,26 @@ func (s *Service) bodyLimit(ep storage.Endpoint) int64 {
 	return s.settings.Current().DefaultMaxBodyBytes
 }
 
-// prepare applies redaction and builds the row to store.
+// prepare verifies the signature against the raw body, then applies
+// redaction and builds the row to store. The signing secret is scrubbed
+// from the stored copy the same way as the dashboard token.
 func (s *Service) prepare(ep storage.Endpoint, in Inbound, resp mockresp.Response) *storage.CapturedRequest {
 	policy := s.settings.Current().Policy
 
 	header := s.stripSessionCookies(in.Header)
+	received := in.ReceivedAt
+	if received.IsZero() {
+		received = s.now()
+	}
+	verification := verify.Check(ep.Signature, header, in.Body, in.BodyTruncated, received)
+
 	headers, reds := policy.Headers(header)
 	query, rawQuery, qreds := policy.Query(in.RawQuery)
 	reds = append(reds, qreds...)
 	contentType := header.Get("Content-Type")
 	body, breds := policy.Body(contentType, in.Body, in.BodyTruncated)
 	reds = append(reds, breds...)
-	rawQuery, query, body, sreds := s.scrubSecrets(headers, rawQuery, query, body)
+	rawQuery, query, body, sreds := s.scrubSecrets(headers, rawQuery, query, body, ep.Signature.Secret)
 	reds = append(reds, sreds...)
 
 	return &storage.CapturedRequest{
@@ -331,6 +341,7 @@ func (s *Service) prepare(ep storage.Endpoint, in Inbound, resp mockresp.Respons
 		ResponseBody:     resp.Body,
 		ReceivedAt:       in.ReceivedAt,
 		Redactions:       reds,
+		Verification:     verification,
 	}
 }
 
@@ -359,9 +370,17 @@ func (s *Service) stripSessionCookies(h http.Header) http.Header {
 }
 
 // scrubSecrets replaces configured secret values anywhere they appear.
-func (s *Service) scrubSecrets(headers map[string][]string, rawQuery string, query []redact.Pair, body []byte) (string, []redact.Pair, []byte, []redact.Redaction) {
+func (s *Service) scrubSecrets(headers map[string][]string, rawQuery string, query []redact.Pair, body []byte, extra string) (string, []redact.Pair, []byte, []redact.Redaction) {
+	secrets := s.secrets
+	if extra != "" {
+		secrets = append(append([]string{}, s.secrets...), extra)
+	}
 	var reds []redact.Redaction
-	for _, secret := range s.secrets {
+	for _, secret := range secrets {
+		label := "dashboard token"
+		if extra != "" && secret == extra && !slices.Contains(s.secrets, extra) {
+			label = "signing secret"
+		}
 		for name, values := range headers {
 			for i, v := range values {
 				if strings.Contains(v, secret) {
@@ -376,11 +395,11 @@ func (s *Service) scrubSecrets(headers map[string][]string, rawQuery string, que
 				query[i][0] = strings.ReplaceAll(query[i][0], secret, redact.Placeholder)
 				query[i][1] = strings.ReplaceAll(query[i][1], secret, redact.Placeholder)
 			}
-			reds = append(reds, redact.Redaction{Location: "query", Name: "dashboard token"})
+			reds = append(reds, redact.Redaction{Location: "query", Name: label})
 		}
 		if bytes.Contains(body, []byte(secret)) {
 			body = bytes.ReplaceAll(body, []byte(secret), []byte(redact.Placeholder))
-			reds = append(reds, redact.Redaction{Location: "body", Name: "dashboard token"})
+			reds = append(reds, redact.Redaction{Location: "body", Name: label})
 		}
 	}
 	return rawQuery, query, body, reds

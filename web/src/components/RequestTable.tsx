@@ -3,7 +3,7 @@ import { cn } from "../lib/cn";
 import { formatBytes, formatDateTime, formatDuration, formatTimestamp } from "../lib/format";
 import { displayQuery } from "../lib/http";
 import type { RequestSummary } from "../types/api";
-import { MethodTag, SourceTag, StatusCode, WithRedactions } from "./http";
+import { MethodTag, SourceTag, StatusCode, VerificationBadge, WithRedactions } from "./http";
 import { Checkbox } from "./ui/form";
 
 interface Props {
@@ -61,6 +61,9 @@ export function RequestTable({
             )}
             <th scope="col" className={cn("font-medium", cell)}>
               Status
+            </th>
+            <th scope="col" className={cn("font-medium", cell)}>
+              Signature
             </th>
             {!compact && (
               <>
@@ -150,6 +153,9 @@ export function RequestTable({
                 )}
                 <td className={cell}>
                   <StatusCode status={r.status} />
+                </td>
+                <td className={cell}>
+                  <VerificationBadge verification={r.verification} showReason />
                 </td>
                 {!compact && (
                   <>

@@ -33,5 +33,10 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     css: false,
     restoreMocks: true,
+    testTimeout: 20000,
+    hookTimeout: 20000,
+    // jsdom takes a while to start. A small pool still finishes the suite, and
+    // it keeps workers from missing Vitest's startup handshake when the machine is busy.
+    maxWorkers: 2,
   },
 });

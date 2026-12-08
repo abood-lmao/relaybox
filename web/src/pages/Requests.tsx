@@ -27,7 +27,7 @@ const SORTS: Record<string, { label: string; sort: string; order: string }> = {
   status: { label: "Status, high to low", sort: "status", order: "desc" },
 };
 
-const FILTER_KEYS = ["endpoint_id", "method", "status", "source", "from", "to", "q"] as const;
+const FILTER_KEYS = ["endpoint_id", "method", "status", "source", "verification", "from", "to", "q"] as const;
 
 /** Converts a datetime-local value to RFC 3339 for the API. */
 function toRFC3339(local: string): string | undefined {
@@ -51,6 +51,7 @@ export function RequestsPage() {
     method: get("method") || undefined,
     status: get("status") || undefined,
     source: get("source") || undefined,
+    verification: get("verification") || undefined,
     from: toRFC3339(get("from")),
     to: toRFC3339(get("to")),
     q: get("q") || undefined,
@@ -129,6 +130,16 @@ export function RequestsPage() {
           <option value="capture">Captured</option>
           <option value="replay">Replayed</option>
           <option value="import">Imported</option>
+        </FilterSelect>
+        <FilterSelect
+          label="Signature"
+          value={get("verification")}
+          onChange={(v) => update({ verification: v })}
+        >
+          <option value="">Any signature</option>
+          <option value="verified">Verified</option>
+          <option value="failed">Failed</option>
+          <option value="not_configured">Not checked</option>
         </FilterSelect>
         <label className="flex flex-col gap-1 text-xs text-muted">
           From
@@ -281,7 +292,8 @@ function Results({
     onError: (err) => toast.error(errorMessage(err)),
   });
   const exportSelected = useMutation({
-    mutationFn: () => api.exportFixture({ request_ids: ids, include_bodies: true }),
+    mutationFn: (format: "fixture" | "har") =>
+      api.exportFixture({ request_ids: ids, include_bodies: true, format }),
     onError: (err) => toast.error(errorMessage(err)),
   });
 
@@ -355,10 +367,18 @@ function Results({
           <Button
             size="sm"
             icon={<Download className="size-3.5" aria-hidden />}
-            loading={exportSelected.isPending}
-            onClick={() => exportSelected.mutate()}
+            loading={exportSelected.isPending && exportSelected.variables === "fixture"}
+            onClick={() => exportSelected.mutate("fixture")}
           >
-            Export
+            Export fixture
+          </Button>
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" aria-hidden />}
+            loading={exportSelected.isPending && exportSelected.variables === "har"}
+            onClick={() => exportSelected.mutate("har")}
+          >
+            Export HAR
           </Button>
           <Button
             size="sm"

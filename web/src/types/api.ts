@@ -10,6 +10,30 @@ export interface MockResponse {
   delay_ms: number;
 }
 
+export type SignaturePreset = "" | "stripe" | "github" | "shopify" | "slack" | "hmac";
+
+export interface SignatureSettings {
+  enabled: boolean;
+  preset: SignaturePreset;
+  secret_set: boolean;
+  header: string;
+  algorithm: string;
+  encoding: string;
+  prefix: string;
+  tolerance_seconds: number;
+}
+
+export interface SignatureInput {
+  enabled?: boolean;
+  preset?: Exclude<SignaturePreset, "">;
+  secret?: string;
+  header?: string;
+  algorithm?: string;
+  encoding?: string;
+  prefix?: string;
+  tolerance_seconds?: number;
+}
+
 export interface Endpoint {
   id: number;
   name: string;
@@ -21,6 +45,7 @@ export interface Endpoint {
   effective_max_body_bytes: number;
   request_count: number;
   last_request_at: string | null;
+  signature: SignatureSettings;
   created_at: string;
   updated_at: string;
 }
@@ -31,6 +56,13 @@ export interface EndpointRef {
 }
 
 export type Source = "capture" | "import" | "replay";
+
+export type VerificationStatus = "verified" | "failed" | "not_configured";
+
+export interface Verification {
+  status: VerificationStatus;
+  reason?: string;
+}
 
 export interface RequestSummary {
   id: number;
@@ -47,6 +79,7 @@ export interface RequestSummary {
   content_type: string;
   received_at: string;
   redacted: boolean;
+  verification: Verification;
 }
 
 export type BodyKind = "empty" | "json" | "text" | "form" | "multipart" | "binary";
@@ -310,6 +343,7 @@ export interface RequestFilters {
   method?: string;
   status?: string;
   source?: string;
+  verification?: string;
   from?: string;
   to?: string;
   q?: string;
